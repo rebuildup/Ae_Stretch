@@ -2,8 +2,14 @@
 #
 # NOT_RUN until the AE SDK secret (`AE_SDK_DOWNLOAD_TOKEN`) is refreshed:
 # the aexlo job needs real plugin binaries built from the old and candidate
-# SHAs. The bench job needs no SDK and provides the quiet-environment
-# measurement that the improvement proof is deferred to (ADR-0005).
+# SHAs.
+#
+# NOTE (cross-project ruling): GitHub only registers a workflow on the
+# default branch, so a workflow_dispatch on THIS file cannot run before the
+# PR merges. The quiet-environment bench therefore lives in core.yml (job
+# `bench`, gated on workflow_dispatch) — dispatch core.yml with ref=<branch>
+# to run it. This file keeps the aexlo old-vs-new comparison job, which also
+# stays NOT_RUN until the SDK secret is refreshed.
 name: verify
 
 on:
@@ -19,30 +25,6 @@ on:
         default: ""
 
 jobs:
-  # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
-  # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
-  # or the result is recorded as "improvement not proven".
-  bench:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust (stable)
-        run: rustup default stable
-      - name: Install g++
-        run: sudo apt-get update && sudo apt-get install -y g++
-      - name: Run criterion benches (3 sequential runs)
-        run: |
-          cd core
-          for i in 1 2 3; do
-            cargo bench --bench kernel 2>&1 | tee ../bench_run_$i.log
-          done
-      - name: Upload bench logs
-        uses: actions/upload-artifact@v4
-        with:
-          name: bench-logs
-          path: bench_run_*.log
-
   # Old-vs-new plugin comparison through aexlo (hostless render).
   # Requires plugin binaries; run only after the SDK secret is refreshed.
   aexlo-compare:

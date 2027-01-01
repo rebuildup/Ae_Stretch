@@ -76,5 +76,35 @@ jobs:
           make -C ref hostcheck
         working-directory: core
 
-  # Heavy benches and aexlo old-vs-new comparison run only via
-  # workflow_dispatch (verify.yml, SDK secret dependent for aexlo).
+  # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
+  # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
+  # or the result is recorded as "improvement not proven".
+  #
+  # Cross-project ruling: a workflow_dispatch can only be issued from a
+  # workflow registered on the default branch, so this job lives HERE (not in
+  # verify.yml) and is gated so push/PR runs skip it. Dispatch core.yml with
+  # ref=<branch 4/6> to measure on a quiet runner.
+  bench:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable)
+        run: rustup default stable
+      - name: Install g++
+        run: sudo apt-get update && sudo apt-get install -y g++
+      - name: Run criterion benches (3 sequential runs)
+        run: |
+          cd core
+          for i in 1 2 3; do
+            cargo bench --bench kernel 2>&1 | tee ../bench_run_$i.log
+          done
+      - name: Upload bench logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-logs
+          path: bench_run_*.log
+
+  # The aexlo old-vs-new comparison (SDK secret dependent) stays in
+  # verify.yml and is NOT_RUN until the AE_SDK_DOWNLOAD_TOKEN is refreshed.
