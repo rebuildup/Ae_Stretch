@@ -1,0 +1,61 @@
+# SDK-free Rust core verification CI.
+#
+# NOTE: the `core/` workspace (render-core / render-ffi, SUPERVISION §5) is added
+# in a later PR (Issue #4 / #6). Until `core/Cargo.toml` exists this workflow
+# succeeds with an explicit "core not yet present" message instead of failing,
+# so the required checks (fmt / clippy / tests / release tests) activate
+# automatically as soon as the render-core PR lands.
+#
+# The existing build.yml (AE SDK 25.6, win+mac) is kept as-is: its SDK download
+# fails while the AE_SDK_DOWNLOAD_TOKEN secret is stale (run 53090647126) — see
+# docs/adr/0003-verification-plan.md for the failure classification.
+name: core
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        run: rustup default stable
+
+      - name: Check core workspace presence
+        id: core
+        run: |
+          if [ -f core/Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "core/ workspace not yet present (added in Issue #4/#6); skipping Rust core checks."
+          fi
+
+      # Required checks per SUPERVISION §4. These only run once core/ exists.
+      - name: cargo fmt
+        if: steps.core.outputs.present == 'true'
+        run: cargo fmt --check
+        working-directory: core
+
+      - name: cargo clippy
+        if: steps.core.outputs.present == 'true'
+        run: cargo clippy -- -D warnings
+        working-directory: core
+
+      - name: cargo test
+        if: steps.core.outputs.present == 'true'
+        run: cargo test --workspace
+        working-directory: core
+
+      # Release run doubles as the reference-harness golden regeneration /
+      # consistency check (SUPERVISION §4, ADR-0003).
+      - name: cargo test (release)
+        if: steps.core.outputs.present == 'true'
+        run: cargo test --workspace --release
+        working-directory: core
+
+  # Heavy benches and aexlo old-vs-new comparison run only via
+  # workflow_dispatch (SDK secret dependent). Implemented in Issue #4/#6.

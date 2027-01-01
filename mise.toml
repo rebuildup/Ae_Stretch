@@ -1,13 +1,30 @@
 # Auxiliary project-local tooling; AE SDK/build toolchain ownership is unchanged.
+# Skills are tracked by skills-lock.json (aude-skills v0.21.0, commit 1f0a4c5).
 
 [tools]
 bun = "1.4.2"
 
-[tasks.skills-list]
-run = "bunx skills add rebuildup/project-init --list"
+[tasks.info]
+run = """
+git remote -v && git branch --show-current && bun --version
+"""
 
+# Restore skill files from skills-lock.json (committed lock pins aude-skills v0.21.0).
 [tasks.skills-bootstrap]
-run = "bunx skills add rebuildup/project-init --skill '*' --agent claude-code --agent codex -y"
+run = "bunx skills install --frozen-lockfile"
 
+# Update skills to latest resolved upstream (review skills-lock.json diff before commit).
 [tasks.skills-update]
 run = "bunx skills update -p -y"
+
+# Rust render-core verification. core/ workspace is added in a later PR (Issue #4/#6);
+# until then this task exits with guidance instead of failing.
+# Full CI equivalent: .github/workflows/core.yml (fmt, clippy, tests, release tests).
+[tasks.test:core]
+run = """
+if [ ! -f core/Cargo.toml ]; then
+  echo "core/ workspace not yet present; run after the render-core PR (Issue #4/#6)."
+  exit 0
+fi
+cargo fmt --check && cargo clippy -- -D warnings && cargo test --workspace && cargo test --workspace --release
+"""
