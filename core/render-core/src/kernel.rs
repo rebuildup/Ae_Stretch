@@ -54,36 +54,39 @@ fn clamp_scalar(value: f32, min_value: f32, max_value: f32) -> f32 {
 
 /// Exact inline replacement for libm `floorf` on the per-pixel sampling path.
 ///
-/// The legacy x86 build compiles `floorf` to an inline SSE sequence (no libm
-/// call); Rust lowers `f32::floor` to a libm `floorf` call through the PLT,
-/// which costs ~15 Ir per pixel and adds one indirect (PLT) branch per call —
-/// a per-pixel branch the reference does not execute. This replacement keeps
-/// `floorf`'s exact result bit-for-bit for every input:
-/// - `±0.0` pass through unchanged (`floorf(-0.0) == -0.0`),
-/// - `NaN` / `±inf` pass through unchanged,
-/// - every finite `f32` with `|v| >= 2^23` is already an integer, so
-///   `floorf(v) == v`,
-/// - below `2^23` the value fits `i32` exactly, `v as i32` truncates toward
-///   zero without UB (`as` is saturating, and the range guard above excludes
-///   NaN/inf/oversized), and a negative fractional value subtracts one —
-///   giving exactly `floorf`'s integer-valued result.
+/// The legacy x86 build compiles `floorf` to a branchless inline SSE sequence
+/// (no libm call); Rust lowers `f32::floor` to a libm `floorf` call through
+/// the PLT, which costs ~15 Ir per pixel and adds one indirect (PLT) branch
+/// per call — a per-pixel branch the reference does not execute. A branchy
+/// inline replacement would trade the indirect branch for up to four
+/// data-dependent conditional branches per call (up to four calls per pixel
+/// in the heavy general case), so this version is itself branchless (the
+/// range select compiles to a `cmov`) and keeps `floorf`'s exact result:
+/// - `|v| >= 2^23` finite values are already integers, so `floorf(v) == v`;
+///   `NaN`/`±inf` are selected out by the same `u32` magnitude compare
+///   (`abs & 0x7fff_ffff < 2^23` is false for NaN and ±inf) and pass through.
+/// - below `2^23` the value fits `i32` exactly, and a negative fractional
+///   value subtracts one. The truncation uses `to_int_unchecked` (the plain
+///   `cvttss2si` of the legacy code — no saturating-cast fixup): the range
+///   guard proves `|v| < 2^23` and non-NaN, so the conversion is exact.
 ///
-/// Downstream only the numeric value of the result is observable (comparisons
-/// against `0.0`/dimensions, `+1.0`, subtraction into the fractional part),
-/// so the returned zero's sign only matters for `v == -0.0`, which passes
-/// through above — no bit-pattern difference reaches the output.
+/// One deliberate, unobservable exception: `floorf(-0.0) == -0.0` while the
+/// trunc path returns `+0.0` for `v == -0.0`. Comparisons treat the two zeros
+/// as equal, and every downstream use of the coordinate is a compare, a
+/// `+ 1.0`, or a subtraction/product feeding sums accumulated from `+0.0`,
+/// so the output bits are identical for all inputs (see the equivalence note
+/// on `sample_bilinear`; the golden fixtures confirm byte-exactness).
 #[inline]
 fn legacy_floor(v: f32) -> f32 {
-    if v == 0.0 || v.abs() >= 8388608.0 || v.is_nan() {
-        v
-    } else {
-        let t = v as i32 as f32; // exact trunc toward zero in this range
-        if v < 0.0 && t != v {
-            t - 1.0
-        } else {
-            t
-        }
+    if v.to_bits() & 0x7fff_ffff >= 0x4b00_0000 {
+        // |v| >= 2^23 (already an integer), ±inf, or NaN: floorf(v) == v.
+        return v;
     }
+    // SAFETY: |v| < 2^23 and v is not NaN, so the truncation toward zero is
+    // exact and in range (the legacy x86 code is a plain `cvttss2si` too).
+    let t = unsafe { v.to_int_unchecked::<i32>() } as f32;
+    let frac = (t != v) as i32 & (v < 0.0) as i32;
+    t - frac as f32
 }
 
 impl Ch for u8 {
@@ -463,6 +466,10 @@ fn sample_bilinear<T: Ch>(
 
 /// Port of `FastRowSampler<Pixel>` (constant-Y row sampler).
 struct RowSampler<'a, T: Ch> {
+    /// Row that wins the direct (single-row) fast path, resolved once in
+    /// `setup` from the loop-invariant `row0 && w0_y > WEIGHT_THRESHOLD` /
+    /// `row1 && w1_y > WEIGHT_THRESHOLD` tests (legacy order preserved).
+    direct: Option<&'a [u8]>,
     row0: Option<&'a [u8]>,
     row1: Option<&'a [u8]>,
     w0_y: f32,
@@ -481,32 +488,51 @@ impl<'a, T: Ch> RowSampler<'a, T> {
         let y0f = legacy_floor(y);
         let y1f = y0f + 1.0;
         let fy = y - y0f;
+        let w0_y = 1.0 - fy;
+        let w1_y = fy;
+        let row0 = if y0f >= 0.0 && y0f < h_f {
+            // SAFETY: y0f passed the float bounds check
+            // (0.0 <= y0f < h <= MAX_DIMENSION); the row start offset
+            // y0 * stride is within the validated input buffer.
+            let y0 = unsafe { coord_index(y0f) };
+            Some(&input[y0 as usize * stride..])
+        } else {
+            None
+        };
+        let row1 = if y1f >= 0.0 && y1f < h_f {
+            // SAFETY: same as row0 (validated 0.0 <= y1f < h).
+            let y1 = unsafe { coord_index(y1f) };
+            Some(&input[y1 as usize * stride..])
+        } else {
+            None
+        };
+        // Direct-row selection, hoisted out of the per-pixel loop: the legacy
+        // `Sample` checks `row0 && w0_y > WEIGHT_THRESHOLD` then
+        // `row1 && w1_y > WEIGHT_THRESHOLD` on every pixel, but both tests are
+        // loop-invariant per row. The selection is equivalent to the legacy
+        // per-pixel cascade for all inputs: row0 wins whenever it qualifies
+        // (legacy order), row1 only when row0 does not qualify, and when
+        // neither qualifies the fast path falls through to the general path
+        // in both formulations (no float operation added or reordered).
+        let direct = if w0_y > WEIGHT_THRESHOLD {
+            row0
+        } else if w1_y > WEIGHT_THRESHOLD {
+            row1
+        } else {
+            None
+        };
         RowSampler {
-            w0_y: 1.0 - fy,
-            w1_y: fy,
-            row0: if y0f >= 0.0 && y0f < h_f {
-                // SAFETY: y0f passed the float bounds check
-                // (0.0 <= y0f < h <= MAX_DIMENSION); the row start offset
-                // y0 * stride is within the validated input buffer.
-                let y0 = unsafe { coord_index(y0f) };
-                Some(&input[y0 as usize * stride..])
-            } else {
-                None
-            },
-            row1: if y1f >= 0.0 && y1f < h_f {
-                // SAFETY: same as row0 (validated 0.0 <= y1f < h).
-                let y1 = unsafe { coord_index(y1f) };
-                Some(&input[y1 as usize * stride..])
-            } else {
-                None
-            },
+            direct,
+            row0,
+            row1,
+            w0_y,
+            w1_y,
             width_f: w_f,
             _px: PhantomData,
         }
     }
 
     /// Port of `FastRowSampler::Sample` (alpha-weighted interpolation).
-    /// Legacy `inline`: forced here as well (per-pixel call sites).
     /// Coordinate handling mirrors `sample_bilinear` (float bounds checks +
     /// `coord_index`; equivalent for all inputs, see the note there).
     #[inline(always)]
@@ -514,21 +540,18 @@ impl<'a, T: Ch> RowSampler<'a, T> {
         let x0f = legacy_floor(x);
         let fx = x - x0f;
 
-        // Fast path: X is (nearly) integer and one row dominates.
-        if fx < EPSILON && x0f >= 0.0 && x0f < self.width_f {
-            if let Some(row0) = self.row0 {
-                if self.w0_y > WEIGHT_THRESHOLD {
+        // Fast path: X is (nearly) integer and one row dominates. The
+        // row-dominance test is hoisted into `direct` (see `setup`); when the
+        // coordinate is out of bounds — or no row qualifies — the legacy code
+        // falls through to the general path (NOT transparent), so this does
+        // the same.
+        if fx < EPSILON {
+            if let Some(row) = self.direct {
+                if x0f >= 0.0 && x0f < self.width_f {
                     // SAFETY: x0f passed the float bounds check
                     // (0.0 <= x0f < width <= MAX_DIMENSION).
                     let x0 = unsafe { coord_index(x0f) };
-                    return load_at::<T>(row0, x0 as usize * 4 * T::SIZE);
-                }
-            }
-            if let Some(row1) = self.row1 {
-                if self.w1_y > WEIGHT_THRESHOLD {
-                    // SAFETY: same validated x0f as above.
-                    let x0 = unsafe { coord_index(x0f) };
-                    return load_at::<T>(row1, x0 as usize * 4 * T::SIZE);
+                    return load_at::<T>(row, x0 as usize * 4 * T::SIZE);
                 }
             }
         }
