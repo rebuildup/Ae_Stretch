@@ -417,4 +417,3 @@ ref/hostcheck
 verify/aexlo/target/
 verify/aexlo/old/
 verify/aexlo/new/
-verify/aexlo/Cargo.lock

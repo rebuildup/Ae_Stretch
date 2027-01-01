@@ -80,6 +80,15 @@ jobs:
         if: steps.core.outputs.present == 'true'
         run: make -C ref hostcheck
 
+      # aexlo comparison driver: compile verification on Linux only
+      # (cross-project ruling: aexlo pinned to =0.4.0, Cargo.lock committed,
+      # --locked). Actual render runs are Windows/macOS and stay NOT_RUN in
+      # verify.yml until the AE SDK secret is refreshed.
+      - name: "aexlo driver: cargo check (compile-only)"
+        if: steps.core.outputs.present == 'true'
+        run: cargo check --locked
+        working-directory: verify/aexlo
+
   # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
   # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
   # or the result is recorded as "improvement not proven".

@@ -4,6 +4,10 @@
 ロード・描画する Rust crate）を使い、**旧SHA版と候補版のバイナリを別プロセスで**
 ロードして同一入力を描画し、dump を差分比較する driver。
 
+aexlo は **crates.io の `=0.4.0`（git tag v0.4.0 = d2cb2cf）にpin**（7製品共通裁定）。
+`Cargo.lock` をコミット済みで、CI・手順とも `--locked` で実行する。fork/patchは不要。
+aexlo版を変更する場合は金比較ファイルを作り直すこと。
+
 ## 実行環境（要件）
 
 - Windows x64（`.aex`）または macOS arm64（`.plugin`）。Linux では稼働しない。
@@ -16,9 +20,9 @@
 
 ```
 cd verify/aexlo
-cargo run --release -- compare render /path/to/old/Stretch.aex   /tmp/old --timeout-secs 300
-cargo run --release -- compare render /path/to/new/Stretch.aex   /tmp/new --timeout-secs 300
-cargo run --release -- compare compare /tmp/old /tmp/new
+cargo run --release --locked -- compare render /path/to/old/Stretch.aex   /tmp/old --timeout-secs 300
+cargo run --release --locked -- compare render /path/to/new/Stretch.aex   /tmp/new --timeout-secs 300
+cargo run --release --locked -- compare compare /tmp/old /tmp/new
 ```
 
 macOS では `Stretch.plugin` を指定する。GitHub Actions からは

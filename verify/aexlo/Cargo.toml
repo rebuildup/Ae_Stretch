@@ -6,10 +6,14 @@ description = "Old-vs-new 361do Stretch comparison driver through aexlo (SUPERVI
 license = "MIT"
 publish = false
 
-# Pinned to the published aexlo 0.4.x line (potistudio/aexlo).
-# Host support: Windows x64 / macOS arm64 only. NOT_RUN on other hosts.
+# Pinned to the exact published aexlo 0.4.0 (potistudio/aexlo, git tag v0.4.0
+# = d2cb2cf). Cross-project ruling: crates.io "=0.4.0" + committed Cargo.lock,
+# no fork/patch; CI runs with --locked. 0.4.0 cargo-checks on Linux while
+# execution (render) stays Windows x64 / macOS arm64 only, NOT_RUN until the
+# SDK token is refreshed. Update the pinned version only together with
+# regenerating the golden comparison files.
 [dependencies]
-aexlo = "0.4"
+aexlo = "=0.4.0"
 
 [[bin]]
 name = "compare"

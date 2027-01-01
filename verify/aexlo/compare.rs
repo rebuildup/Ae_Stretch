@@ -100,7 +100,7 @@ fn classify_error(err: &aexlo::AexloError) -> &'static str {
     }
 }
 
-fn pattern_u8(x: u32, y: u32, w: u32, h: u32) -> (u8, u8, u8, u8) {
+fn pattern_u8(x: u32, y: u32, _w: u32, _h: u32) -> (u8, u8, u8, u8) {
     let v = ((x * 7 + y * 13) % 251) as u8;
     let a = if x % 5 == 0 { 0u8 } else { 160 };
     (a, v, 255 - v, v / 2)
@@ -139,7 +139,10 @@ fn render_mode(plugin: &Path, out_dir: &Path, timeout_secs: u64) -> i32 {
             Err(e) => {
                 let class = classify_error(&e);
                 eprintln!("{} {} {}: {class}: {e}", case.name, case.depth.name(), "");
-                failures.push((format!("{}_{}", case.name, case.depth.name()), class.to_string()));
+                failures.push((
+                    format!("{}_{}", case.name, case.depth.name()),
+                    class.to_string(),
+                ));
                 write_failure_meta(out_dir, &case, class);
             }
         }
@@ -177,7 +180,12 @@ fn write_failure_meta(out_dir: &Path, case: &Case, class: &str) {
     std::fs::write(path, meta).expect("write meta");
 }
 
-fn serde_json_summary(out_dir: &Path, plugin: &Path, rendered: usize, failures: &[(String, String)]) -> String {
+fn serde_json_summary(
+    out_dir: &Path,
+    plugin: &Path,
+    rendered: usize,
+    failures: &[(String, String)],
+) -> String {
     let _ = out_dir;
     let plugin = plugin.display();
     let fails: Vec<String> = failures
@@ -194,7 +202,13 @@ fn set_params(fx: &mut aexlo::PluginInstance, case: &Case) -> aexlo::Result<()> 
     // Params (contract, core/render-core/tests/fixtures/contract.json):
     // 0 input layer, 1 Shift Amount (float), 2 Anchor Point, 3 Angle, 4 Direction.
     fx.set_param(1, ParamValue::Float(case.shift))?;
-    fx.set_param(2, ParamValue::Point { x: case.anchor.0 as f32, y: case.anchor.1 as f32 })?;
+    fx.set_param(
+        2,
+        ParamValue::Point {
+            x: case.anchor.0 as f32,
+            y: case.anchor.1 as f32,
+        },
+    )?;
     fx.set_param(3, ParamValue::Angle(case.angle))?;
     fx.set_param(4, ParamValue::Popup(case.direction))?;
     Ok(())
@@ -270,7 +284,9 @@ fn compare_mode(old_dir: &Path, new_dir: &Path) -> i32 {
                 checked += 1;
                 if a != b {
                     let (first, count) = first_diff(&a, &b);
-                    mismatches.push(format!("{stem}: {count} differing bytes (first at {first})"));
+                    mismatches.push(format!(
+                        "{stem}: {count} differing bytes (first at {first})"
+                    ));
                 }
             }
             (Err(_), Err(_)) => {
@@ -283,8 +299,14 @@ fn compare_mode(old_dir: &Path, new_dir: &Path) -> i32 {
                     old_failures.push(format!("{stem}: old class {c}, new class {c2}"));
                 }
             }
-            (Err(_), Ok(_)) => new_failures.push(format!("{stem}: old failed ({})", meta_class(old_dir, &stem))),
-            (Ok(_), Err(_)) => new_failures.push(format!("{stem}: new failed ({})", meta_class(new_dir, &stem))),
+            (Err(_), Ok(_)) => new_failures.push(format!(
+                "{stem}: old failed ({})",
+                meta_class(old_dir, &stem)
+            )),
+            (Ok(_), Err(_)) => new_failures.push(format!(
+                "{stem}: new failed ({})",
+                meta_class(new_dir, &stem)
+            )),
         }
     }
     println!("compared {checked} case dumps");
@@ -296,8 +318,12 @@ fn compare_mode(old_dir: &Path, new_dir: &Path) -> i32 {
     }
     if mismatches.is_empty() && old_failures.is_empty() && new_failures.is_empty() {
         0
-    } else if old_failures.iter().any(|f| f.contains("suite-unimplemented"))
-        || new_failures.iter().any(|f| f.contains("suite-unimplemented"))
+    } else if old_failures
+        .iter()
+        .any(|f| f.contains("suite-unimplemented"))
+        || new_failures
+            .iter()
+            .any(|f| f.contains("suite-unimplemented"))
     {
         3
     } else {
@@ -307,7 +333,12 @@ fn compare_mode(old_dir: &Path, new_dir: &Path) -> i32 {
 
 fn meta_class(dir: &Path, stem: &str) -> String {
     let meta = std::fs::read_to_string(dir.join(format!("{stem}.json"))).unwrap_or_default();
-    for c in ["load-failed", "suite-unimplemented", "timeout", "render-error"] {
+    for c in [
+        "load-failed",
+        "suite-unimplemented",
+        "timeout",
+        "render-error",
+    ] {
         if meta.contains(c) {
             return c.to_string();
         }
@@ -316,14 +347,19 @@ fn meta_class(dir: &Path, stem: &str) -> String {
 }
 
 fn first_diff(a: &[u8], b: &[u8]) -> (usize, usize) {
-    let first = a.iter().zip(b.iter()).position(|(x, y)| x != y).unwrap_or(a.len());
+    let first = a
+        .iter()
+        .zip(b.iter())
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len());
     let count = a.iter().zip(b.iter()).filter(|(x, y)| x != y).count();
     (first, count)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "usage: compare render <plugin> <out-dir> [--timeout-secs N] | compare <old-dir> <new-dir>";
+    let usage =
+        "usage: compare render <plugin> <out-dir> [--timeout-secs N] | compare <old-dir> <new-dir>";
     if args.len() < 2 {
         eprintln!("{usage}");
         std::process::exit(1);
@@ -332,11 +368,16 @@ fn main() {
         "render" if args.len() >= 4 => {
             let mut timeout = 300u64;
             if let Some(i) = args.iter().position(|a| a == "--timeout-secs") {
-                timeout = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(timeout);
+                timeout = args
+                    .get(i + 1)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(timeout);
             }
             render_mode(&PathBuf::from(&args[2]), &PathBuf::from(&args[3]), timeout)
         }
-        "compare" if args.len() >= 4 => compare_mode(&PathBuf::from(&args[2]), &PathBuf::from(&args[3])),
+        "compare" if args.len() >= 4 => {
+            compare_mode(&PathBuf::from(&args[2]), &PathBuf::from(&args[3]))
+        }
         _ => {
             eprintln!("{usage}");
             1

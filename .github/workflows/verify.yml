@@ -44,16 +44,16 @@ jobs:
       - name: Install Rust (stable)
         run: rustup default stable
       - name: Build the comparison driver
-        run: cargo build --release
+        run: cargo build --release --locked
         working-directory: verify/aexlo
       - name: Render (old)
-        run: cargo run --release -- compare render "${{ github.event.inputs.old-plugin }}" old --timeout-secs 300
+        run: cargo run --release --locked -- compare render "${{ github.event.inputs.old-plugin }}" old --timeout-secs 300
         working-directory: verify/aexlo
       - name: Render (new)
-        run: cargo run --release -- compare render "${{ github.event.inputs.new-plugin }}" new --timeout-secs 300
+        run: cargo run --release --locked -- compare render "${{ github.event.inputs.new-plugin }}" new --timeout-secs 300
         working-directory: verify/aexlo
       - name: Compare
-        run: cargo run --release -- compare compare old new
+        run: cargo run --release --locked -- compare compare old new
         working-directory: verify/aexlo
       - name: Upload dumps
         if: always()
