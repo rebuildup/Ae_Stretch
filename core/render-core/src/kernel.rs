@@ -279,6 +279,102 @@ fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
     T::write_px(row, x * 4 * T::SIZE, px);
 }
 
+/// Raw whole-pixel copy, `src[src_off..]` -> `dst[dst_off..]` (one unaligned
+/// load + one unaligned store). Byte-exact by construction: the fast-path
+/// pixel is stored unmodified, so this copies exactly the bytes that
+/// `load_at` + `store_at` would round-trip through the channel type —
+/// without the extract/recompose chain between the load and the store.
+///
+/// # Safety of the unchecked access (SUPERVISION §5.2)
+///
+/// Call sites validate the source coordinate (`0 <= x0 < input_width`,
+/// row in bounds) and the destination loop counter (`x < width`); both
+/// buffers satisfy `len >= stride * height` with `stride >= width * 4 *
+/// T::SIZE` (validated by `render()`), so
+/// `src_off + 4 * T::SIZE <= src.len()` and
+/// `dst_off + 4 * T::SIZE <= dst.len()` hold.
+#[inline]
+unsafe fn copy_pixel<T: Ch>(src: &[u8], src_off: usize, dst: &mut [u8], dst_off: usize) {
+    debug_assert!(src_off + 4 * T::SIZE <= src.len());
+    debug_assert!(dst_off + 4 * T::SIZE <= dst.len());
+    match T::SIZE {
+        1 => {
+            let w = unsafe { (src.as_ptr().add(src_off) as *const u32).read_unaligned() };
+            unsafe { (dst.as_mut_ptr().add(dst_off) as *mut u32).write_unaligned(w) };
+        }
+        2 => {
+            let q = unsafe { (src.as_ptr().add(src_off) as *const u64).read_unaligned() };
+            unsafe { (dst.as_mut_ptr().add(dst_off) as *mut u64).write_unaligned(q) };
+        }
+        _ => {
+            let q = unsafe { (src.as_ptr().add(src_off) as *const [u8; 16]).read_unaligned() };
+            unsafe { (dst.as_mut_ptr().add(dst_off) as *mut [u8; 16]).write_unaligned(q) };
+        }
+    }
+}
+
+/// Whole-row shifted fast path (legacy: `out_row[x] = sampler.Sample(sx)`
+/// with a constant `sy`). When the direct row wins the loop-invariant
+/// row-dominance test (`RowSampler::direct`, resolved in `setup`), the
+/// legacy per-pixel `Sample` reduces to a whole-pixel struct copy
+/// (`row0[x0]` stored to `out_row[x]`); this loop keeps the legacy
+/// per-pixel float accumulation of `sample_x` (byte-exact) and uses the
+/// raw pixel copy above, falling back to the full sampler per pixel for
+/// fractional coordinates — the legacy fast-path condition (`fx < EPSILON`
+/// and in bounds) is re-checked per pixel exactly like the reference.
+///
+/// # Safety
+///
+/// Same preconditions as the surrounding row processing: `input`/`in_stride`
+/// and `rows` describe buffers validated by `render()`; `sampler.direct`
+/// rows come from `RowSampler::setup` (validated row index); per pixel the
+/// source coordinate is validated before `copy_pixel` and `store_at`'s
+/// loop-counter invariant holds. The sampler is already set up by the
+/// caller with `sy = sample_y ± shift_vec_y` (the legacy expression).
+#[inline]
+fn sample_row_fast_shift<T: Ch>(
+    sampler: &RowSampler<T>,
+    ctx: &KCtx,
+    out_row: &mut [u8],
+    sign: f32,
+    mut sample_x: f32,
+) {
+    // Multiplying by ±1.0 only manipulates the sign bit — bit-exact for
+    // all inputs, so `sample_x + sign * shift_vec_x` matches the legacy
+    // `sample_x ± shift_vec_x` per pixel.
+    let shift_vec_x = sign * ctx.shift_vec_x;
+    if let Some(src_row) = sampler.direct {
+        for x in 0..ctx.width {
+            let sx = sample_x + shift_vec_x;
+            let x0f = legacy_floor(sx);
+            if sx - x0f < EPSILON && x0f >= 0.0 && x0f < ctx.input_width_f {
+                // SAFETY: see `copy_pixel` (validated coordinate, loop
+                // counter `x < ctx.width`).
+                let x0 = unsafe { coord_index(x0f) };
+                unsafe {
+                    copy_pixel::<T>(
+                        src_row,
+                        x0 as usize * 4 * T::SIZE,
+                        out_row,
+                        x as usize * 4 * T::SIZE,
+                    );
+                }
+            } else {
+                let px = sampler.sample(sx);
+                store_at::<T>(out_row, x as usize, px);
+            }
+            sample_x += 1.0;
+        }
+    } else {
+        for x in 0..ctx.width {
+            let sx = sample_x + shift_vec_x;
+            let px = sampler.sample(sx);
+            store_at::<T>(out_row, x as usize, px);
+            sample_x += 1.0;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Sampling (ports of SampleBilinear / FastRowSampler / BlendPixels)
 // ---------------------------------------------------------------------------
@@ -740,12 +836,7 @@ fn process_rows_both<T: Ch>(
             let sy = sample_y + ctx.shift_vec_y;
             let sampler =
                 RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
-            for x in 0..ctx.width {
-                let sx = sample_x + ctx.shift_vec_x;
-                let px = sampler.sample(sx);
-                store_at::<T>(out_row, x as usize, px);
-                sample_x += 1.0;
-            }
+            sample_row_fast_shift::<T>(&sampler, ctx, out_row, 1.0, sample_x);
             continue;
         }
 
@@ -754,12 +845,7 @@ fn process_rows_both<T: Ch>(
             let sy = sample_y - ctx.shift_vec_y;
             let sampler =
                 RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
-            for x in 0..ctx.width {
-                let sx = sample_x - ctx.shift_vec_x;
-                let px = sampler.sample(sx);
-                store_at::<T>(out_row, x as usize, px);
-                sample_x += 1.0;
-            }
+            sample_row_fast_shift::<T>(&sampler, ctx, out_row, -1.0, sample_x);
             continue;
         }
 
@@ -921,12 +1007,7 @@ fn process_rows_forward<T: Ch>(
             let sy = sample_y - ctx.shift_vec_y;
             let sampler =
                 RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
-            for x in 0..ctx.width {
-                let sx = sample_x - ctx.shift_vec_x;
-                let px = sampler.sample(sx);
-                store_at::<T>(out_row, x as usize, px);
-                sample_x += 1.0;
-            }
+            sample_row_fast_shift::<T>(&sampler, ctx, out_row, -1.0, sample_x);
             continue;
         }
 
@@ -1083,12 +1164,7 @@ fn process_rows_backward<T: Ch>(
             let sy = sample_y + ctx.shift_vec_y;
             let sampler =
                 RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
-            for x in 0..ctx.width {
-                let sx = sample_x + ctx.shift_vec_x;
-                let px = sampler.sample(sx);
-                store_at::<T>(out_row, x as usize, px);
-                sample_x += 1.0;
-            }
+            sample_row_fast_shift::<T>(&sampler, ctx, out_row, 1.0, sample_x);
             continue;
         }
 
