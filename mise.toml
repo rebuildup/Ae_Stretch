@@ -20,7 +20,7 @@ run = "bunx skills update -p -y"
 # Rust render-core verification. core/ workspace is added in a later PR (Issue #4/#6);
 # until then this task exits with guidance instead of failing.
 # Full CI equivalent: .github/workflows/core.yml (fmt, clippy, tests, release tests).
-[tasks.test:core]
+[tasks."test:core"]
 run = """
 if [ ! -f core/Cargo.toml ]; then
   echo "core/ workspace not yet present; run after the render-core PR (Issue #4/#6)."
