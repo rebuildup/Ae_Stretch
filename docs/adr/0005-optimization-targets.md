@@ -94,3 +94,44 @@ run: https://github.com/rebuildup/Ae_Stretch/actions/runs/53126903172
   `peak_memory.log` として記録する。**粒度は bench プロセス全体**であり、
   criterion が新旧両実装を同一プロセス内で実行するため実装別の分離計測では
   ない点に注意（静穐環境での相対比較・回帰検知用途）。
+
+## 性能是正ラウンド1〜3（CI bench job・2027-01-01、branch 6 / PR #9）
+
+起点: 上記の回帰確定測定（a63ea5b, ref=4）。監督レビュー verdict FAIL を受け、
+branch 6 の perf ループで 3 ラウンド実施（開発機では callgrind/cachegrind による
+命令数・命令ミックスの決定論的指標を主指標とし、時間計測は参考値とした
+— 開発機はマルチテナントで変動大）。
+
+| ラウンド | commit | CI run | 主要負荷 rust/ref 比（1080p d8/d16/d32・4K d8/d16/d32） | light 1080p / 4K |
+| --- | --- | --- | --- | --- |
+| 確定測定 | 3695260 | 53173336318 | +24.6 / +22.9 / +17.4 / +25.0 / +20.3 / +17.3% | +48.7 / +16.2% |
+| 1 | 892e07f | 53179030790 | +23.5 / +18.1 / +31.5 / +23.8 / +19.9 / +10.7% | +88.9 / +32.2% |
+| 2 | 78c144c | 53180425020 | +30.3 / +27.1 / +31.5 / +29.4 / +26.2 / +31.4% | +77.0 / +8.6% |
+| 3 | ce162b4 | 53181618446 | **+17.9 / +11.4 / +5.4 / +17.8 / +10.2 / +4.9%** | **+2.5 / −3.0%** |
+
+- 比はラン内（同一runner・同一プロセス）の rust_core/ref_ffi 中央値比
+  （criterion invocation 3回の中央値）。run間は runner の異質性が支配的
+  （同一 ref コードで heavy 1080p d8 の中央値が 13.8/18.0/23.9 ms と変動）で、
+  ラン間比は判定に使わない。全データ: `verify/bench/results-2027-01-01-ci-rounds.json`。
+- ラウンド1 (892e07f): libm floorf PLT呼びの排除（inline floor、全入力 bit-exact）・
+  画素単位の1load/1store化・幅の int→float 変換のループ外退避。
+  heavy d8/d16 と light 4K は改善したが、**heavy d32 と light 1080p は悪化**
+  （extract→recompose の依存チェーン追加が light の全行 fast path で顕在化）。
+- ラウンド2 (78c144c): legacy_floor を分岐レス化（u32 magnitude guard +
+  to_int_unchecked + 分岐レス少数部選択）、RowSampler の direct 行選択を
+  setup へ退避（行不変項）。ローカル決定論指標は改善したが CI 比は混食
+  （runner 変動を分離できない）。
+- ラウンド3 (ce162b4): 全行 shift fast path を生画素 copy に特化
+  （copy_pixel: 1 unaligned load + 1 store。fast path は画素を無改変で
+  格納するため raw copy が load_at+store_at と byte 等価）。
+  **全8条件で base 比改善**。light 1080p は +2.5%（ほぼ同等）、
+  light 4K は **−3.0%（Rust が逆転）**。
+- **判定: 改善は全条件で証明されたが、受入目標（主要負荷で中央値 ≥10% 短縮、
+  すなわち heavy で rust が ref より 10% 速い）は未達**。heavy の残差は
+  general case ループの codegen 品質（IPC）に由来し、命令数では既に ref 比
+  −1.9% である（ローカル callgrind; light は Ir −20.0% / Dr −88% / Dw −56% /
+  Bc −31.5%）。ラウンド3 まで使用（目安上限）。以後の最適化は別ラウンドとして
+  監督の裁定を待つ。
+- NOT_RUN: 実バイナリ比較（aexlo）は SDK token 更新まで不可、
+  実AE検証（ae-a8n）はホスト不在。本測定はプロセス内 FFI 経由の
+  カーネル比較であり、PiPL/ホスト層オーバーヘッドは含まない。

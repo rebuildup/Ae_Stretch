@@ -408,6 +408,17 @@ unsafe fn coord_index(v: f32) -> i32 {
 /// an exact integer in range, and an out-of-range/NaN/inf coordinate is
 /// rejected by both (transparent pixel), so the rendered output is
 /// identical for all inputs including non-finite ones.
+///
+/// Platform limitation (review 2027-01-01): the non-finite-coordinate
+/// equivalence argument above is stated against the legacy **x86** code
+/// (`static_cast<int>` = plain `cvttss2si` trunc, x87/SSE semantics). The
+/// legacy binary was only ever built and golden-verified on x86-64; what the
+/// legacy kernel would do with non-finite coordinates on ARM (e.g. `fcvtzs`
+/// saturating semantics in an ARM build of the same source) is outside the
+/// verified contract and not guaranteed. The AE hosts this port targets
+/// (win x64 / mac arm64) run the Rust core, whose behavior is
+/// input-exact for all inputs; only the *legacy* side of the comparison is
+/// x86-scoped.
 #[inline(always)]
 fn sample_bilinear<T: Ch>(
     input: &[u8],
