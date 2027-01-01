@@ -67,7 +67,7 @@ fn null_arguments_rejected() {
 fn invalid_geometry_rejected() {
     let params = base_params();
     let (_d, inb) = make_buffer(8, 24, 16, 0);
-    let (_, mut outb) = make_buffer(8, 24, 16, 0);
+    let (_od, mut outb) = make_buffer(8, 24, 16, 0);
     // zero dims
     let mut bad = outb;
     bad.geom.width = 0;
@@ -97,7 +97,7 @@ fn invalid_geometry_rejected() {
 fn short_buffers_rejected() {
     let params = base_params();
     let (_d, inb) = make_buffer(16, 24, 16, 0);
-    let (_, outb) = make_buffer(16, 24, 16, 0);
+    let (_od, outb) = make_buffer(16, 24, 16, 0);
     // row_bytes smaller than width * pixel size
     let mut skinny = outb;
     skinny.geom.row_bytes = 24 * 8 - 1;
@@ -105,13 +105,14 @@ fn short_buffers_rejected() {
         unsafe { stretch_render_frame(&params, &inb, &mut skinny, std::ptr::null_mut()) },
         AcStatus::BufferTooSmall
     );
-    // output taller than the backing allocation: row_bytes * height claimed
-    // huge via height is caught by total-size checks before any dereference.
+    // A fabricated huge height is rejected by the legacy 16384 dimension
+    // clamp before any size arithmetic runs (a height-driven total-size
+    // overflow is unreachable: any height over 16384 is InvalidGeometry).
     let mut tall = outb;
     tall.geom.height = 1 << 30;
     assert_eq!(
         unsafe { stretch_render_frame(&params, &inb, &mut tall, std::ptr::null_mut()) },
-        AcStatus::Overflow
+        AcStatus::InvalidGeometry
     );
 }
 
@@ -119,7 +120,7 @@ fn short_buffers_rejected() {
 fn huge_values_overflow_rejected() {
     let params = base_params();
     let (_d, inb) = make_buffer(16, 24, 16, 0);
-    let (_, outb) = make_buffer(16, 24, 16, 0);
+    let (_od, outb) = make_buffer(16, 24, 16, 0);
     // row_bytes * height must overflow the u64/usize range checks.
     let mut huge = outb;
     huge.geom.row_bytes = usize::MAX / 2;
@@ -128,12 +129,13 @@ fn huge_values_overflow_rejected() {
         unsafe { stretch_render_frame(&params, &inb, &mut huge, std::ptr::null_mut()) },
         AcStatus::Overflow
     );
-    // width * pixel size overflow
+    // width * pixel size overflow: any width over the legacy 16384 clamp is
+    // InvalidGeometry before the row-size arithmetic can even run.
     let mut wide = outb;
     wide.geom.width = u32::MAX;
     assert_eq!(
         unsafe { stretch_render_frame(&params, &inb, &mut wide, std::ptr::null_mut()) },
-        AcStatus::Overflow
+        AcStatus::InvalidGeometry
     );
 }
 
@@ -202,13 +204,13 @@ fn aliasing_rejected() {
 fn depth_mismatch_and_unsupported_depth_rejected() {
     let params = base_params();
     let (_d, inb) = make_buffer(8, 24, 16, 0);
-    let (_, mut outb16) = make_buffer(16, 24, 16, 0);
+    let (_od16, mut outb16) = make_buffer(16, 24, 16, 0);
     assert_eq!(
         unsafe { stretch_render_frame(&params, &inb, &mut outb16, std::ptr::null_mut()) },
         AcStatus::UnsupportedDepth
     );
-    let (_, inb12) = make_buffer(12, 24, 16, 0);
-    let (_, mut outb12) = make_buffer(12, 24, 16, 0);
+    let (_id12, inb12) = make_buffer(12, 24, 16, 0);
+    let (_od12, mut outb12) = make_buffer(12, 24, 16, 0);
     assert_eq!(
         unsafe { stretch_render_frame(&params, &inb12, &mut outb12, std::ptr::null_mut()) },
         AcStatus::UnsupportedDepth
@@ -218,7 +220,7 @@ fn depth_mismatch_and_unsupported_depth_rejected() {
 #[test]
 fn err_pointer_mirrors_return_value() {
     let (_d, inb) = make_buffer(8, 24, 16, 0);
-    let (_, mut outb) = make_buffer(8, 24, 16, 0);
+    let (_od, mut outb) = make_buffer(8, 24, 16, 0);
     let params = base_params();
     let mut err = AcStatus::Ok;
     let ret = unsafe { stretch_render_frame(&params, &inb, &mut outb, &mut err) };
