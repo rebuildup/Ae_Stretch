@@ -181,8 +181,35 @@ fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
 // Sampling (ports of SampleBilinear / FastRowSampler / BlendPixels)
 // ---------------------------------------------------------------------------
 
+/// Convert an integer-valued coordinate float to an index, without the
+/// saturating-cast checks of `as` (the legacy x86 code is a plain
+/// `cvttss2si`). Matches the legacy behavior bit-for-bit for every value
+/// that passes the surrounding bounds checks: those checks are done on the
+/// float (`v >= 0.0 && v < limit_f`) and `render()` caps dimensions at
+/// `MAX_DIMENSION`, so a validated `v` is an exact integer in `0..limit`.
+///
+/// # Safety
+///
+/// `0.0 <= v` and `v < 16384.0` (MAX_DIMENSION) must hold — every caller
+/// validates the coordinate against `width as f32` / `height as f32`
+/// immediately before this call. The truncation is then exact and in range.
+#[inline]
+unsafe fn coord_index(v: f32) -> i32 {
+    unsafe { v.to_int_unchecked::<i32>() }
+}
+
 /// Port of `SampleBilinear<Pixel>` (legacy `static inline`: keep it inlined
 /// here too, so the per-pixel call overhead does not dominate the kernel).
+///
+/// Coordinate handling: the legacy code casts `floorf` results with
+/// `static_cast<int>` (x86: plain trunc) and bounds-checks the integer.
+/// This port bounds-checks the float (`x0f >= 0.0 && x0f < width as f32`)
+/// and only converts validated coordinates (see `coord_index`), which avoids
+/// the saturating-cast instruction sequence of Rust `as` on the hot path.
+/// The two formulations are equivalent for every input: a validated float is
+/// an exact integer in range, and an out-of-range/NaN/inf coordinate is
+/// rejected by both (transparent pixel), so the rendered output is
+/// identical for all inputs including non-finite ones.
 #[inline(always)]
 fn sample_bilinear<T: Ch>(
     input: &[u8],
@@ -193,31 +220,61 @@ fn sample_bilinear<T: Ch>(
     yf: f32,
 ) -> Px<T> {
     // Get integer and fractional parts.
-    let x0 = xf.floor() as i32;
-    let y0 = yf.floor() as i32;
-    let fx = xf - x0 as f32;
-    let fy = yf - y0 as f32;
+    let x0f = xf.floor();
+    let y0f = yf.floor();
+    let fx = xf - x0f;
+    let fy = yf - y0f;
 
     // Fast path: coordinate is (nearly) integer. The legacy code returns
     // transparent when this coordinate is out of bounds (no bilinear).
     if fx < EPSILON && fy < EPSILON {
-        if x0 >= 0 && x0 < width && y0 >= 0 && y0 < height {
+        if x0f >= 0.0 && x0f < width as f32 && y0f >= 0.0 && y0f < height as f32 {
+            // SAFETY: both coordinates passed the float bounds checks
+            // (0.0 <= v < dimension <= MAX_DIMENSION).
+            let (x0, y0) = unsafe { (coord_index(x0f), coord_index(y0f)) };
             return load_at::<T>(input, row_offset::<T>(stride, x0, y0));
         }
         return transparent();
     }
 
-    let x1 = x0 + 1;
-    let y1 = y0 + 1;
+    let x1f = x0f + 1.0;
+    let y1f = y0f + 1.0;
 
-    let in_bounds_00 = x0 >= 0 && x0 < width && y0 >= 0 && y0 < height;
-    let in_bounds_10 = x1 >= 0 && x1 < width && y0 >= 0 && y0 < height;
-    let in_bounds_01 = x0 >= 0 && x0 < width && y1 >= 0 && y1 < height;
-    let in_bounds_11 = x1 >= 0 && x1 < width && y1 >= 0 && y1 < height;
+    let in_bounds_00 = x0f >= 0.0 && x0f < width as f32 && y0f >= 0.0 && y0f < height as f32;
+    let in_bounds_10 = x1f >= 0.0 && x1f < width as f32 && y0f >= 0.0 && y0f < height as f32;
+    let in_bounds_01 = x0f >= 0.0 && x0f < width as f32 && y1f >= 0.0 && y1f < height as f32;
+    let in_bounds_11 = x1f >= 0.0 && x1f < width as f32 && y1f >= 0.0 && y1f < height as f32;
 
     if !in_bounds_00 && !in_bounds_10 && !in_bounds_01 && !in_bounds_11 {
         return transparent();
     }
+
+    // SAFETY: each conversion is guarded by the matching in_bounds_XX check
+    // above (0.0 <= v < dimension <= MAX_DIMENSION).
+    let (x0, x1, y0, y1) = unsafe {
+        (
+            if in_bounds_00 || in_bounds_01 {
+                coord_index(x0f)
+            } else {
+                0
+            },
+            if in_bounds_10 || in_bounds_11 {
+                coord_index(x1f)
+            } else {
+                0
+            },
+            if in_bounds_00 || in_bounds_10 {
+                coord_index(y0f)
+            } else {
+                0
+            },
+            if in_bounds_01 || in_bounds_11 {
+                coord_index(y1f)
+            } else {
+                0
+            },
+        )
+    };
 
     let p00 = if in_bounds_00 {
         load_at::<T>(input, row_offset::<T>(stride, x0, y0))
@@ -317,19 +374,30 @@ struct RowSampler<'a, T: Ch> {
 
 impl<'a, T: Ch> RowSampler<'a, T> {
     /// Port of `FastRowSampler::Setup`.
+    ///
+    /// Coordinate handling mirrors `sample_bilinear` (float bounds checks,
+    /// `coord_index` conversion of validated values — see the equivalence
+    /// note there).
     fn setup(input: &'a [u8], stride: usize, w: i32, h: i32, y: f32) -> Self {
-        let y0 = y.floor() as i32;
-        let y1 = y0 + 1;
-        let fy = y - y0 as f32;
+        let y0f = y.floor();
+        let y1f = y0f + 1.0;
+        let fy = y - y0f;
+        let h_f = h as f32;
         RowSampler {
             w0_y: 1.0 - fy,
             w1_y: fy,
-            row0: if y0 >= 0 && y0 < h {
+            row0: if y0f >= 0.0 && y0f < h_f {
+                // SAFETY: y0f passed the float bounds check
+                // (0.0 <= y0f < h <= MAX_DIMENSION); the row start offset
+                // y0 * stride is within the validated input buffer.
+                let y0 = unsafe { coord_index(y0f) };
                 Some(&input[y0 as usize * stride..])
             } else {
                 None
             },
-            row1: if y1 >= 0 && y1 < h {
+            row1: if y1f >= 0.0 && y1f < h_f {
+                // SAFETY: same as row0 (validated 0.0 <= y1f < h).
+                let y1 = unsafe { coord_index(y1f) };
                 Some(&input[y1 as usize * stride..])
             } else {
                 None
@@ -341,34 +409,51 @@ impl<'a, T: Ch> RowSampler<'a, T> {
 
     /// Port of `FastRowSampler::Sample` (alpha-weighted interpolation).
     /// Legacy `inline`: forced here as well (per-pixel call sites).
+    /// Coordinate handling mirrors `sample_bilinear` (float bounds checks +
+    /// `coord_index`; equivalent for all inputs, see the note there).
     #[inline(always)]
     fn sample(&self, x: f32) -> Px<T> {
-        let x0 = x.floor() as i32;
-        let fx = x - x0 as f32;
+        let x0f = x.floor();
+        let fx = x - x0f;
+        let width_f = self.width as f32;
 
         // Fast path: X is (nearly) integer and one row dominates.
-        if fx < EPSILON && x0 >= 0 && x0 < self.width {
+        if fx < EPSILON && x0f >= 0.0 && x0f < width_f {
             if let Some(row0) = self.row0 {
                 if self.w0_y > WEIGHT_THRESHOLD {
+                    // SAFETY: x0f passed the float bounds check
+                    // (0.0 <= x0f < width <= MAX_DIMENSION).
+                    let x0 = unsafe { coord_index(x0f) };
                     return load_at::<T>(row0, x0 as usize * 4 * T::SIZE);
                 }
             }
             if let Some(row1) = self.row1 {
                 if self.w1_y > WEIGHT_THRESHOLD {
+                    // SAFETY: same validated x0f as above.
+                    let x0 = unsafe { coord_index(x0f) };
                     return load_at::<T>(row1, x0 as usize * 4 * T::SIZE);
                 }
             }
         }
 
-        let x1 = x0 + 1;
+        let x1f = x0f + 1.0;
         let inv_fx = 1.0 - fx;
 
-        let x0_in = x0 >= 0 && x0 < self.width;
-        let x1_in = x1 >= 0 && x1 < self.width;
+        let x0_in = x0f >= 0.0 && x0f < width_f;
+        let x1_in = x1f >= 0.0 && x1f < width_f;
 
         if self.row0.is_none() && self.row1.is_none() {
             return transparent();
         }
+
+        // SAFETY: guarded by the matching x0_in / x1_in checks
+        // (0.0 <= v < width <= MAX_DIMENSION).
+        let (x0, x1) = unsafe {
+            (
+                if x0_in { coord_index(x0f) } else { 0 },
+                if x1_in { coord_index(x1f) } else { 0 },
+            )
+        };
 
         let mut total_weight = 0.0f32;
         let mut r = 0.0f32;
