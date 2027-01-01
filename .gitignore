@@ -405,3 +405,10 @@ asset/*.mp4
 /Stretch.xcodeproj/
 /build/
 /.env.local
+
+# Rust render-core build outputs (Issue #4)
+core/target/
+# ref harness build artifacts (ref/Makefile)
+ref/ref_harness
+ref/reflib.o
+ref/libstretch_ref.a

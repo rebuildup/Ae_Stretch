@@ -389,13 +389,19 @@ RenderOutcome run_legacy(const CaseDef& c, int depth, std::vector<uint8_t>& in_b
     return oc;
 }
 
-size_t count_nonfinite(const std::vector<uint8_t>& buf)
+size_t count_nonfinite(const std::vector<uint8_t>& buf, long width, long height, long rowbytes)
 {
+    // Scan the pixel area only; row padding is not part of any pixel.
     size_t n = 0;
-    for (size_t i = 0; i + 4 <= buf.size(); i += 4) {
-        float v;
-        memcpy(&v, buf.data() + i, 4);
-        if (!std::isfinite(v)) ++n;
+    for (long y = 0; y < height; ++y) {
+        const uint8_t* row = buf.data() + size_t(y) * size_t(rowbytes);
+        for (long x = 0; x < width; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                float v;
+                memcpy(&v, row + size_t(x) * 16 + 4 * c, 4);
+                if (!std::isfinite(v)) ++n;
+            }
+        }
     }
     return n;
 }
@@ -543,7 +549,7 @@ int main(int argc, char** argv)
             manifest += "      \"sha256_input\": \"" + sha256_hex(in_buf) + "\",\n";
             manifest += "      \"sha256_expected\": \"" + sha256_hex(oc.out_buf) + "\",\n";
             manifest += "      \"rerun_diff_bytes\": 0,\n";
-            manifest += "      \"nonfinite\": " + std::to_string(depth == 32 ? count_nonfinite(oc.out_buf) : 0) + "\n";
+            manifest += "      \"nonfinite\": " + std::to_string(depth == 32 ? count_nonfinite(oc.out_buf, oc.out_width, oc.out_height, oc.out_rowbytes) : 0) + "\n";
             manifest += "    }";
             if (++idx < total) manifest += ",";
             manifest += "\n";

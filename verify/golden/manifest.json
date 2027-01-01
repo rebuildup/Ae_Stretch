@@ -82,7 +82,7 @@
       "sha256_input": "9f720f3afbc54efc2d0f2b5988fe62a36d9540467603e1d2bd93faf5ce1277e4",
       "sha256_expected": "a765ac9d13db045090b007504a670a95cf815973353a0a24c9d79fff5ef7866b",
       "rerun_diff_bytes": 0,
-      "nonfinite": 1
+      "nonfinite": 0
     },
     {
       "case": "tiny_shift_copy",
@@ -208,7 +208,7 @@
       "sha256_input": "0d610acb4a6986beefafe77ab7bd84d56b3fc583b0321da7d773c433b4e451f0",
       "sha256_expected": "5c1547ad07debb0caa322ac7b6810d6732ed695a74973fd95b2f1eccb1de93cd",
       "rerun_diff_bytes": 0,
-      "nonfinite": 3
+      "nonfinite": 0
     },
     {
       "case": "horiz_both",
@@ -334,7 +334,7 @@
       "sha256_input": "f037e85d1e191da90030d912375f7db3c16808be46d208f91effbd1db5331c30",
       "sha256_expected": "2aaf5446b8608ca68ec581e9ca270a4fbb143afe587c197ac954bf10c93dad03",
       "rerun_diff_bytes": 0,
-      "nonfinite": 4
+      "nonfinite": 0
     },
     {
       "case": "horiz_backward",
@@ -397,7 +397,7 @@
       "sha256_input": "394b4096de06cf95b67bc7ec4de4dfd4e0f81beca2d795116e6cd36ed0f04c50",
       "sha256_expected": "bfc25f775b60685ff5aa5fd1f17fa29ab758adf27b96d4e893acc31c496cd2a3",
       "rerun_diff_bytes": 0,
-      "nonfinite": 30
+      "nonfinite": 0
     },
     {
       "case": "vert_both",
@@ -586,7 +586,7 @@
       "sha256_input": "b2c4331be61052707b82314394f8fd1e0e52c466df351ae6ec9d38848e7a6a5c",
       "sha256_expected": "228b747cb599c0565f6d37bc0e9637f3cc4ad665323f058a8a77647ec56841ba",
       "rerun_diff_bytes": 0,
-      "nonfinite": 24
+      "nonfinite": 0
     },
     {
       "case": "diag_backward",
@@ -649,7 +649,7 @@
       "sha256_input": "61da057843abdf1850ef0115604c6df46042a24ed9a481fe27f841b2d476f4bc",
       "sha256_expected": "8e47441a3aecca9ca78f377b4351843cc9d05c347b1511745bf2383f04a57bf6",
       "rerun_diff_bytes": 0,
-      "nonfinite": 11
+      "nonfinite": 0
     },
     {
       "case": "anchor_offscreen_neg",
@@ -712,7 +712,7 @@
       "sha256_input": "876e9e7db1069b246f0706557cb9e79958ee1cd2d2cc430bda53319c8790a4c9",
       "sha256_expected": "fbb1d6ffde163704dfc8ddb96beb4b947a0b245c49d5ec73992539afd5e68f42",
       "rerun_diff_bytes": 0,
-      "nonfinite": 2
+      "nonfinite": 0
     },
     {
       "case": "anchor_offscreen_pos",
@@ -775,7 +775,7 @@
       "sha256_input": "03dc3888f74d4f73f26f64a5c1f1279f0b391942fe23af0bdb5bf6366476a17b",
       "sha256_expected": "4d0ea27f25f5f31f5261d7b98fd8a118d549a9fdf951a6a6fa6b7ff4037c0a79",
       "rerun_diff_bytes": 0,
-      "nonfinite": 1
+      "nonfinite": 0
     },
     {
       "case": "odd_width_halfalpha_edge",
@@ -964,7 +964,7 @@
       "sha256_input": "a819b444110c10b6e8992ebdef20bf80a8fa0c0c7d48fb925c2597cbffb19279",
       "sha256_expected": "ec548c182b090daed51290164e4e9891e6e3c5eb7a25cfe90136ad6629611035",
       "rerun_diff_bytes": 0,
-      "nonfinite": 1
+      "nonfinite": 0
     },
     {
       "case": "negative_angle",

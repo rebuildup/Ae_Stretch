@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["render-core", "render-ffi"]
+
+# Shared profile knobs: release builds (bench, staticlib for the hosts) use the
+# same optimization level the legacy kernel was compiled with (-O2).
+[profile.release]
+opt-level = 2
