@@ -5,7 +5,7 @@
 ## 目的と境界
 
 Issue #1（基盤整備）は検証**入口**を整備する。中身（golden 生成・aexlo driver・ae-a8n 手順の実証）は
-後続 Issue #4 / #6（branch `4` / `6`）で実装する。基盤整備だけでは #4 を閉じない。
+後続 Issue #4（branch `4` / `6`）で実装する。基盤整備だけでは #4 を閉じない。
 
 ## 3 層の検証入口
 
@@ -21,7 +21,7 @@ Issue #1（基盤整備）は検証**入口**を整備する。中身（golden �
 - `cargo fmt --check` / `cargo clippy -- -D warnings` / `cargo test --workspace` /
   `cargo test --workspace --release`（release は参照 harness の golden 再生成と一致確認を兼ねる）。
 - push / PR で常に走る。重量 bench と aexlo 比較は workflow_dispatch のみ。
-- `core/` は後続 PR（Issue #4/#6）で追加されるため、本 PR 時点では workflow 内に
+- `core/` は後続 PR（Issue #4）で追加されるため、本 PR 時点では workflow 内に
   `core/Cargo.toml` がない場合の skip 条件をコメントとして明示してある。
 
 ### aexlo 比較（verify/aexlo/）
@@ -34,7 +34,7 @@ Issue #1（基盤整備）は検証**入口**を整備する。中身（golden �
 ### ae-a8n 実AE検証（verify/ae-a8n/）
 
 - 実AE手順スクリプト: 旧版プロジェクトを開き、パラメータ値の読み戻し・変更・描画結果・固有条件を確認。
-- ホスト要件・実行コマンド・期待結果を `verify/ae-a8n/` 配下に docs 化する（Issue #4/#6）。
+- ホスト要件・実行コマンド・期待結果を `verify/ae-a8n/` 配下に docs 化する（Issue #4）。
 - 未認定経路（手動GUI観察等の fallback）での成功扱いは禁止。
 
 ## SDK 入回りの確定事実と失敗分類（証跡）
@@ -65,7 +65,7 @@ Issue #1（基盤整備）は検証**入口**を整備する。中身（golden �
 
 - 旧版比較元: 基準SHA `5c13a6d0edad8e7e3f9c51236c771e8a8274bfda`（branch `main`）。
 - golden 期待値は ref harness（`ref/`・旧 `.cpp` の描画関数を AE 型スタブで compile）のリリースビルドで生成し、
-  manifest に SHA・深度・条件・生成コマンドを記録する（Issue #4/#6）。
+  manifest に SHA・深度・条件・生成コマンドを記録する（Issue #4）。
 
 ## SDK 25.6 整合
 
