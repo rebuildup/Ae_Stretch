@@ -28,3 +28,15 @@ clean:
 	rm -f ref_harness libstretch_ref.a reflib.o
 
 .PHONY: all golden clean
+
+# End-to-end check: the NEW host layer (../Stretch.cpp) linked against the
+# real Rust staticlib must reproduce the legacy golden fixtures byte-exactly
+# for depths 8/16 through the full EffectMain pipeline (stub SDK).
+# Requires: cargo build --release -p render-ffi (run in ../core).
+RUSTLIB = ../core/target/release/librender_ffi.a
+
+hostcheck: hostcheck.cpp ../Stretch.cpp ../Stretch.h $(RUSTLIB) $(wildcard ae_stub/*.h)
+	$(CXX) $(CXXFLAGS) -I.. -I. -Iae_stub hostcheck.cpp $(RUSTLIB) -o hostcheck -lpthread -ldl -lm
+	./hostcheck
+
+.PHONY: hostcheck

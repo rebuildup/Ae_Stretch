@@ -10,8 +10,10 @@
 //!   fast path.
 
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
-// Force the package lib (with its native link flags) into the bench link.
-use stretch_bench as _stretch_bench_link;
+// Force the package lib (with its native link flags) into the bench link
+// (self-dependency carries the build-script native libs).
+#[allow(unused_imports)]
+use stretch_bench as _link;
 
 #[allow(dead_code)]
 extern "C" {

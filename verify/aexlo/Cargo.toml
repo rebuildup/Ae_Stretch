@@ -1,0 +1,16 @@
+[package]
+name = "stretch-aexlo-compare"
+version = "0.1.0"
+edition = "2021"
+description = "Old-vs-new 361do Stretch comparison driver through aexlo (SUPERVISION.md 5.5)."
+license = "MIT"
+publish = false
+
+# Pinned to the published aexlo 0.4.x line (potistudio/aexlo).
+# Host support: Windows x64 / macOS arm64 only. NOT_RUN on other hosts.
+[dependencies]
+aexlo = "0.4"
+
+[[bin]]
+name = "compare"
+path = "compare.rs"

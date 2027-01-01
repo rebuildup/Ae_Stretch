@@ -412,3 +412,9 @@ core/target/
 ref/ref_harness
 ref/reflib.o
 ref/libstretch_ref.a
+ref/hostcheck
+# aexlo comparison driver build output (Issue #4)
+verify/aexlo/target/
+verify/aexlo/old/
+verify/aexlo/new/
+verify/aexlo/Cargo.lock

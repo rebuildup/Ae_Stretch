@@ -1,0 +1,83 @@
+# Manual verification entries (SUPERVISION.md 5.4 / 5.5, Issue #4).
+#
+# NOT_RUN until the AE SDK secret (`AE_SDK_DOWNLOAD_TOKEN`) is refreshed:
+# the aexlo job needs real plugin binaries built from the old and candidate
+# SHAs. The bench job needs no SDK and provides the quiet-environment
+# measurement that the improvement proof is deferred to (ADR-0005).
+name: verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      old-plugin:
+        description: "Artifact or path of the old-SHA plugin binary"
+        required: false
+        default: ""
+      new-plugin:
+        description: "Artifact or path of the candidate plugin binary"
+        required: false
+        default: ""
+
+jobs:
+  # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
+  # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
+  # or the result is recorded as "improvement not proven".
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable)
+        run: rustup default stable
+      - name: Install g++
+        run: sudo apt-get update && sudo apt-get install -y g++
+      - name: Run criterion benches (3 sequential runs)
+        run: |
+          cd core
+          for i in 1 2 3; do
+            cargo bench --bench kernel 2>&1 | tee ../bench_run_$i.log
+          done
+      - name: Upload bench logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-logs
+          path: bench_run_*.log
+
+  # Old-vs-new plugin comparison through aexlo (hostless render).
+  # Requires plugin binaries; run only after the SDK secret is refreshed.
+  aexlo-compare:
+    if: ${{ github.event.inputs.old-plugin != '' && github.event.inputs.new-plugin != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            ext: aex
+          - os: macos-26
+            ext: plugin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable)
+        run: rustup default stable
+      - name: Build the comparison driver
+        run: cargo build --release
+        working-directory: verify/aexlo
+      - name: Render (old)
+        run: cargo run --release -- compare render "${{ github.event.inputs.old-plugin }}" old --timeout-secs 300
+        working-directory: verify/aexlo
+      - name: Render (new)
+        run: cargo run --release -- compare render "${{ github.event.inputs.new-plugin }}" new --timeout-secs 300
+        working-directory: verify/aexlo
+      - name: Compare
+        run: cargo run --release -- compare compare old new
+        working-directory: verify/aexlo
+      - name: Upload dumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aexlo-dumps-${{ matrix.os }}
+          path: |
+            verify/aexlo/old
+            verify/aexlo/new

@@ -35,7 +35,7 @@ jobs:
             echo "core/ workspace not yet present (added in Issue #4); skipping Rust core checks."
           fi
 
-      # Required checks per SUPERVISION §4. These only run once core/ exists.
+      # Required checks per SUPERVISION §4 (fmt / clippy / tests / release tests).
       - name: cargo fmt
         if: steps.core.outputs.present == 'true'
         run: cargo fmt --check
@@ -43,7 +43,7 @@ jobs:
 
       - name: cargo clippy
         if: steps.core.outputs.present == 'true'
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
         working-directory: core
 
       - name: cargo test
@@ -58,5 +58,23 @@ jobs:
         run: cargo test --workspace --release
         working-directory: core
 
+      # Reference harness (Issue #4): the golden fixtures must regenerate
+      # byte-identically from the verbatim legacy kernel, and the NEW host
+      # layer linked against the real Rust staticlib must reproduce them.
+      - name: "ref harness: golden regeneration check"
+        if: steps.core.outputs.present == 'true'
+        run: |
+          make -C ref
+          make -C ref golden GOLDEN_OUT=../.tmp/golden-ci
+          diff -r .tmp/golden-ci verify/golden
+          echo "golden regeneration: byte-identical"
+
+      - name: "ref harness: hostcheck (host layer + rust staticlib vs golden)"
+        if: steps.core.outputs.present == 'true'
+        run: |
+          cargo build --release -p render-ffi
+          make -C ref hostcheck
+        working-directory: core
+
   # Heavy benches and aexlo old-vs-new comparison run only via
-  # workflow_dispatch (SDK secret dependent). Implemented in Issue #4.
+  # workflow_dispatch (verify.yml, SDK secret dependent for aexlo).

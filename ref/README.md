@@ -77,3 +77,16 @@ stub 型の根拠: `after-effects-sys` 0.4.0（実 SDK ヘッダから bindgen �
 golden の 32bpp 期待値は、旧カーネルのテンプレートを `PF_PixelFloat` で直接
 インスタンス化したもの（カーネル作者が用意した float 対応コード経由）であり、
 旧 dispatch 経路の 32bpp 出力とは一致しない点に注意。
+
+## hostcheck（新ホスト層 E2E 検証）
+
+```
+make -C ref hostcheck    # 要: cd core && cargo build --release -p render-ffi
+```
+
+新ホスト層 `../Stretch.cpp`（stub SDK 対象に compile）と**実 Rust staticlib**
+`core/target/release/librender_ffi.a` をリンクし、`EffectMain` の
+FRAME_SETUP→RENDER 全経路で golden（8/16bpp・32組）と byte 精度で比較する。
+旧実装と新ホスト+Rustコアが完全一致することを、SDK 無し環境で検証する入口。
+32bpp は旧 dispatch が float 経路を選択しないため hostcheck の対象外
+（Rust golden 試験が core レベルで検証）。
