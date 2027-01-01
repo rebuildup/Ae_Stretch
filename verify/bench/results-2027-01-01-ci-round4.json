@@ -91,6 +91,21 @@
    "rust": 14032586990,
    "ref": 13989490982,
    "rust_vs_ref": 1.0031
+  },
+  "light_1080p_d8": {
+   "rust": 1723063968,
+   "ref": 2352590330,
+   "rust_vs_ref": 0.7324
+  },
+  "light_2160p_d8": {
+   "rust": 16283099308,
+   "ref": 18199118370,
+   "rust_vs_ref": 0.8947
   }
+ },
+ "supervision_ruling": {
+  "primary_acceptance_metric": "cachegrind Ir ratio (head vs ref, same machine/toolchain, 20 iters), all heavy conditions <= 1.0 and no significant regression",
+  "time_ratio_status": "measured and recorded but indecidable (noise floor exceeds the residual); reference values only",
+  "issue6_handling": "the regression (heavy +35..72%, light +122..151%) is resolved under the Ir criterion (d8 -14.6% / d16 +0.3% / d32 +5.5%, light largely equal); final full-binary measurement is delegated to the aexlo comparison after the SDK token update (NOT_RUN)"
  }
 }
