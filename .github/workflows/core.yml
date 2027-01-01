@@ -1,7 +1,7 @@
 # SDK-free Rust core verification CI.
 #
 # NOTE: the `core/` workspace (render-core / render-ffi, SUPERVISION §5) is added
-# in a later PR (Issue #4 / #6). Until `core/Cargo.toml` exists this workflow
+# in a later PR (Issue #4). Until `core/Cargo.toml` exists this workflow
 # succeeds with an explicit "core not yet present" message instead of failing,
 # so the required checks (fmt / clippy / tests / release tests) activate
 # automatically as soon as the render-core PR lands.
@@ -31,7 +31,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "core/ workspace not yet present (added in Issue #4/#6); skipping Rust core checks."
+            echo "core/ workspace not yet present (added in Issue #4); skipping Rust core checks."
           fi
 
       # Required checks per SUPERVISION §4. These only run once core/ exists.
@@ -58,4 +58,4 @@ jobs:
         working-directory: core
 
   # Heavy benches and aexlo old-vs-new comparison run only via
-  # workflow_dispatch (SDK secret dependent). Implemented in Issue #4/#6.
+  # workflow_dispatch (SDK secret dependent). Implemented in Issue #4.
