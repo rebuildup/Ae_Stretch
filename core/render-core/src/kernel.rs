@@ -40,7 +40,6 @@ pub trait Ch: Copy + 'static {
     fn write_px(row: &mut [u8], off: usize, px: Px<Self>);
 }
 
-/// Port of the legacy `ClampScalar` (NaN falls through both comparisons).
 /// Port of the legacy `ClampScalar` (NaN falls through both comparisons and
 /// returns v). Written as two selects — the same comparisons in the same
 /// order, each returning the same value — so the per-channel clamp compiles
@@ -109,6 +108,7 @@ fn legacy_floor(v: f32) -> f32 {
 /// Cached SSE4.1 detection (the vectorized core's runtime gate as well; the
 /// scalar loops are the byte-exact fallback and also handle d16/d32 and the
 /// remainder pixels).
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 fn sse41_available() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -933,8 +933,23 @@ fn process_rows_both<T: Ch>(
         // 4-pixel SIMD block path (u8 + SSE4.1 only). The block enumerates
         // each pixel with the same expressions and accumulation order as the
         // scalar loop below, so the output is byte-identical.
+        // `mut` is only exercised by the x86_64 block path; elsewhere the
+        // scalar tail loop starts at 0 and never advances x.
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
         let mut x = 0usize;
-        if T::SIZE == 1 && sse41_available() {
+        #[cfg(target_arch = "x86_64")]
+        if T::SIZE == 1
+            && sse41_available()
+            // The block path computes the corner byte offsets as i32
+            // (y * stride + x * 4, mirroring the legacy `cvttss2si` +
+            // `imul`/`lea` sequence). Guard the i32 arithmetic against
+            // overflow for extreme dimensions — the scalar loop (usize
+            // offsets) is the fallback there.
+            && (in_stride as u64) <= i32::MAX as u64
+            && (in_stride as u64) * (ctx.input_height as u64).saturating_sub(1)
+                + 4 * (ctx.input_width as u64).saturating_sub(1)
+                <= i32::MAX as u64
+        {
             let width = ctx.width as usize;
             while x + 4 <= width {
                 unsafe {
@@ -1740,8 +1755,6 @@ mod x4 {
     unsafe fn blend_x4_u8(pa: [__m128i; 4], pb: [__m128i; 4], cov: __m128) -> [__m128i; 4] {
         let zero = _mm_setzero_ps();
         let ones = _mm_set1_ps(1.0);
-        let one_v = _mm_set1_ps(1.0);
-        let _ = one_v;
         // coverage = clamp_scalar(coverage, 0.0, 1.0) — the same selects
         let c = select(_mm_cmplt_ps(cov, zero), zero, cov);
         let c = select(_mm_cmpgt_ps(c, ones), ones, c);
@@ -1989,7 +2002,8 @@ mod x4 {
             let mut st = 0x1319_8A2E_0370_7344u64;
             for _ in 0..800 {
                 let mut px = [[0u8; 4]; 4];
-                for p in px.iter_mut() {
+                let mut qx = [[0u8; 4]; 4]; // the second blend operand (pa != pb)
+                for p in px.iter_mut().chain(qx.iter_mut()) {
                     for c in p.iter_mut() {
                         *c = (lcg(&mut st) & 0xff) as u8;
                     }
@@ -2001,19 +2015,23 @@ mod x4 {
                     (lcg(&mut st) % 2001) as f32 * 0.001 - 0.5,
                 ];
                 let mut chv = [unsafe { _mm_setzero_si128() }; 4];
+                let mut qhv = [unsafe { _mm_setzero_si128() }; 4];
                 for c in 0..4 {
                     let mut b = [0u8; 16];
+                    let mut q = [0u8; 16];
                     for i in 0..4 {
                         b[i] = px[i][c];
+                        q[i] = qx[i][c];
                     }
                     chv[c] = unsafe { std::mem::transmute::<[u8; 16], __m128i>(b) };
+                    qhv[c] = unsafe { std::mem::transmute::<[u8; 16], __m128i>(q) };
                 }
                 unsafe {
-                    let out = blend_x4_u8(chv, chv, _mm_loadu_ps(cov.as_ptr()));
+                    let out = blend_x4_u8(chv, qhv, _mm_loadu_ps(cov.as_ptr()));
                     for i in 0..4 {
-                        // cov=0 lanes exercise pa==pb: the blend degenerates
-                        // to from_f(a) on both paths.
-                        let scalar = blend_pixels::<u8>(px[i], px[i], cov[i]);
+                        // cov=0 lanes exercise pa-only degeneration; pa != pb
+                        // lanes exercise the two-operand accumulation.
+                        let scalar = blend_pixels::<u8>(px[i], qx[i], cov[i]);
                         for c in 0..4 {
                             assert_eq!(lane_bytes(out[c])[i], scalar[c], "blend px {i} ch {c}");
                         }
