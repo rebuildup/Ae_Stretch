@@ -12,7 +12,7 @@ Issue #1（基盤整備）は検証**入口**を整備する。中身（golden �
 | 層 | 場所 | 実行環境 | 対象 | 本環境での可否 |
 | --- | --- | --- | --- | --- |
 | 局所試験 | `core/` workspace + `.github/workflows/core.yml` | ubuntu-latest（Rust stable）/ ローカル | fmt / clippy / unit / contract / 並行 / 失敗注入 / golden | **実行可**（core/ 追加後） |
-| ホスト外比較 | `verify/aexlo/` | CI: windows-latest + macos-14 arm64（workflow_dispatch） | 旧SHA版と候補版の .aex/.plugin を別プロセスでロードし同一入力描画・差分比較 | **NOT_RUN**（SDK secret 失効中） |
+| ホスト外比較 | `verify/aexlo/` | CI: windows-latest + macos-26 arm64（workflow_dispatch） | 旧SHA版と候補版の .aex/.plugin を別プロセスでロードし同一入力描画・差分比較 | **NOT_RUN**（SDK secret 失効中） |
 | 実AE検証 | `verify/ae-a8n/` | AE 入りの macOS/Windows ホスト（ae-a8n 経由のみ認定） | 旧版プロジェクトコピーを開き値読戻し・変更・描画・固有条件確認 | **NOT_RUN**（ホストなし） |
 
 ### 局所試験（core.yml・SDK 不要）
@@ -72,3 +72,12 @@ Issue #1（基盤整備）は検証**入口**を整備する。中身（golden �
 - `build.yml` の `sdk_file: AfterEffectsSDK_25.6_61_{win,mac}.zip` は現行の入手経路と整合するため変更しない。
 - 旧 PR #3 由来の macOS build 基盤（project.yml / scripts/ae-macos.sh / docs/macos-sdk.md）は
   SDK 参照を 25.6 表記に整えて折り込む（詳細は PR 本文の採否表）。
+## runner 移行記録（macos-14 → macos-26）
+
+- GitHub Actions の `macos-14` runner label は **2026-11-02 に retire 済み**。
+  `build.yml` は `macos-26`（arm64）+ Xcode **26.6** pin に移行済み
+  （移行commit: `41813e7653c509fe22a1fc435b57f56f6c10df0d`）。
+- 情報源（2027-01-01 確認）:
+  - https://github.com/actions/runner-images/issues/13518
+  - https://github.com/actions/runner-images/issues/15456
+- 本ADR・AGENTS.md・verify/README.md の runner 表記も `macos-26` に統一した。

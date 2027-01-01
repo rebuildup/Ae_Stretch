@@ -9,7 +9,7 @@
 | path | 役割 | 実行環境 | 実装Issue |
 | --- | --- | --- | --- |
 | `golden/` | 固定入力と期待値（ref harness 生成, raw dump + manifest.json。整数経路は完全一致、浮動小数は事前定義許容差） | ローカル / CI (ubuntu) | #4 / #6 |
-| `aexlo/` | 旧SHA版と候補版の .aex/.plugin を別プロセスでロードし同一入力描画・差分比較する driver と失敗分類（未実装 suite / stub / timeout） | CI: windows-latest + macos-14 arm64（workflow_dispatch） | #4 / #6 |
+| `aexlo/` | 旧SHA版と候補版の .aex/.plugin を別プロセスでロードし同一入力描画・差分比較する driver と失敗分類（未実装 suite / stub / timeout） | CI: windows-latest + macos-26 arm64（workflow_dispatch） | #4 / #6 |
 | `ae-a8n/` | 実AE手順スクリプト（旧版プロジェクトコピーを開き値読戻し・変更・描画・固有条件確認）。ae-a8n 経由のみ認定 | AE 入りの macOS/Windows ホスト | #4 / #6 |
 | `bench/` | criterion 結果（`results-<date>.json` + 実行環境・コマンド） | ローカル / CI | #4 / #6 |
 

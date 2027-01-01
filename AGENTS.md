@@ -32,7 +32,7 @@ mise run test:core           # Rust コア試験（core/ 追加後。雛形は .
 
 - 実 AE 検証は **ae-a8n 経由のみ認定**。未認定経路・fallback での成功扱いは禁止。
 - 本環境（Linux x86_64）は AE・macOS・Windows ホストなし。実AE検証・実SDK compile は NOT_RUN と記録し、成功扱いしない。
-- aexlo（ホスト外ロード・描画比較）は CI (windows-latest / macos-14 arm64) で実行する設計。SDK secret `AE_SDK_DOWNLOAD_TOKEN` が失効している間は実行不可 = NOT_RUN。
+- aexlo（ホスト外ロード・描画比較）は CI (windows-latest / macos-26 arm64) で実行する設計。SDK secret `AE_SDK_DOWNLOAD_TOKEN` が失効している間は実行不可 = NOT_RUN。
 
 ## Skill routing（能力ごとの担当）
 
