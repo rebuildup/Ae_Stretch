@@ -84,6 +84,17 @@ fn clamp_scalar(value: f32, min_value: f32, max_value: f32) -> f32 {
 /// on `sample_bilinear`; the golden fixtures confirm byte-exactness).
 #[inline]
 fn legacy_floor(v: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if sse41_available() {
+            // SAFETY: sse4.1 checked above. `floor` lowers to `roundss` (round
+            // toward -inf) = IEEE floor = `floorf` bit-for-bit (NaN/±inf pass
+            // through); the only difference vs the fallback is floor(-0.0) =
+            // -0.0 vs +0.0 — unobservable downstream, see `sample_bilinear`'s
+            // equivalence note.
+            return unsafe { floor_sse41(v) };
+        }
+    }
     if v.to_bits() & 0x7fff_ffff >= 0x4b00_0000 {
         // |v| >= 2^23 (already an integer), ±inf, or NaN: floorf(v) == v.
         return v;
@@ -93,6 +104,28 @@ fn legacy_floor(v: f32) -> f32 {
     let t = unsafe { v.to_int_unchecked::<i32>() } as f32;
     let frac = (t != v) as i32 & (v < 0.0) as i32;
     t - frac as f32
+}
+
+/// Cached SSE4.1 detection (the vectorized core's runtime gate as well; the
+/// scalar loops are the byte-exact fallback and also handle d16/d32 and the
+/// remainder pixels).
+fn sse41_available() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::sync::OnceLock;
+        static SSE41: OnceLock<bool> = OnceLock::new();
+        *SSE41.get_or_init(|| std::is_x86_feature_detected!("sse4.1"))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.1")]
+unsafe fn floor_sse41(v: f32) -> f32 {
+    v.floor()
 }
 
 impl Ch for u8 {
@@ -897,7 +930,36 @@ fn process_rows_both<T: Ch>(
         let neg_eff_minus_feather = -eff - feather;
         let feather_inv = 1.0 / (2.0 * feather);
 
-        for x in 0..ctx.width {
+        // 4-pixel SIMD block path (u8 + SSE4.1 only). The block enumerates
+        // each pixel with the same expressions and accumulation order as the
+        // scalar loop below, so the output is byte-identical.
+        let mut x = 0usize;
+        if T::SIZE == 1 && sse41_available() {
+            let width = ctx.width as usize;
+            while x + 4 <= width {
+                unsafe {
+                    x4::general_block_u8(
+                        ctx,
+                        input,
+                        in_stride,
+                        out_row,
+                        x,
+                        eff_plus_feather,
+                        eff_minus_feather,
+                        neg_eff_plus_feather,
+                        neg_eff_minus_feather,
+                        feather_inv,
+                        &mut dist,
+                        &mut proj_len,
+                        &mut sample_x,
+                        sample_y,
+                    );
+                }
+                x += 4;
+            }
+        }
+
+        for x in x..ctx.width as usize {
             let border_x = anchor_x_f + proj_len * ctx.para_x;
             let border_y = anchor_y_f + proj_len * ctx.para_y;
 
@@ -975,7 +1037,7 @@ fn process_rows_both<T: Ch>(
                     border_y,
                 )
             };
-            store_at::<T>(out_row, x as usize, px);
+            store_at::<T>(out_row, x, px);
 
             sample_x += 1.0;
             dist += ctx.perp_x;
@@ -1418,4 +1480,735 @@ pub(crate) fn render_dispatch<T: Ch>(
             });
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// SSE4.1 4-pixel vectorized general-case core (d8; lanes = pixels)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_arch = "x86_64")]
+mod x4 {
+    //! SSE4.1 4-pixel vectorized general-case core for d8 (lanes = pixels).
+    //! Byte-exact against the scalar general case — the per-step equivalence
+    //! notes are inline; the scalar loop is the runtime-detect fallback and
+    //! also handles d16/d32 (d16's channel transpose cancels the arithmetic
+    //! gain at this granularity; d32's channels can be non-finite, and the
+    //! masked accumulation form is bit-exact only for the finite non-negative
+    //! d8 inputs) — and the remainder pixels.
+    use super::*;
+    use std::arch::x86_64::*;
+
+    #[inline]
+    unsafe fn select(mask: __m128, a: __m128, b: __m128) -> __m128 {
+        _mm_or_ps(_mm_and_ps(mask, a), _mm_andnot_ps(mask, b))
+    }
+
+    #[inline]
+    unsafe fn u32_at(input: &[u8], off: usize) -> u32 {
+        // SAFETY: off is a validated coordinate or the 0-clamped dummy (see
+        // the caller's safety note); the 4 bytes equal `load_at`'s pixel
+        // byte-for-byte.
+        unsafe { (input.as_ptr().add(off) as *const u32).read_unaligned() }
+    }
+
+    /// corner k's 4 pixel loads (lanes = pixels) as per-channel f32 vecs
+    /// [A,R,G,B]. Byte-exact: the raw bytes equal `load_at`'s pixel and the
+    /// integer->f32 conversion equals the scalar `to_f` (raw value, no
+    /// arithmetic).
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn load_corner_u8(input: &[u8], offs: [usize; 4]) -> [__m128; 4] {
+        let mut q = [0u32; 4];
+        for i in 0..4 {
+            q[i] = unsafe { u32_at(input, offs[i]) };
+        }
+        let qv = _mm_set_epi32(q[3] as i32, q[2] as i32, q[1] as i32, q[0] as i32);
+        let ffs = _mm_set1_epi32(0xff);
+        // lane = pixel, value = channel (little-endian hosts: the u32's byte
+        // order equals the buffer's ARGB order — win x64 / mac arm64 are LE)
+        [
+            _mm_cvtepi32_ps(_mm_and_si128(qv, ffs)),
+            _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(qv, 8), ffs)),
+            _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(qv, 16), ffs)),
+            _mm_cvtepi32_ps(_mm_srli_epi32(qv, 24)),
+        ]
+    }
+
+    /// 4 pixels' sample_bilinear (lanes = pixels, channels [A,R,G,B]).
+    /// Byte-exact against the scalar `sample_bilinear`, per step:
+    /// - `floorps` = IEEE floor = `floorf` bit-exact (the -0.0 difference vs
+    ///   the scalar fallback is unobservable, see `legacy_floor`),
+    /// - the bounds compares are the same IEEE compares (`cmpps` vs `ucomiss`),
+    /// - `cvttps2dq` is the same truncating conversion as `cvttss2si`;
+    ///   invalid lanes yield 0x8000_0000 and are replaced by 0 through the
+    ///   same compare masks — the scalar path's `else { 0 }` — never
+    ///   observable,
+    /// - the corner loads are individual (the same offsets the scalar path
+    ///   computes; bit-exact), out-of-bounds corners load coordinate 0
+    ///   (clamped) and are replaced by transparent through the mask — the
+    ///   scalar path skips the load for out-of-bounds corners and the load
+    ///   value is discarded by the select here,
+    /// - the per-corner alpha-threshold branch is replaced by a
+    ///   compare-select: for d8 the corner values are finite non-negative
+    ///   integers-as-f32, so `acc += p * (mask ? w*a : +0.0)` is
+    ///   bit-identical to the scalar branch-skip (the accumulators start at
+    ///   +0.0, p * +0.0 = +0.0 for finite non-negative p, and +0.0 + +0.0 =
+    ///   +0.0),
+    /// - the fast path (fx < EPSILON) is a compare mask: a fast-path pixel's
+    ///   scalar output is the raw corner-00 pixel returned unconverted, and
+    ///   `from_f` of that raw value is the raw value for in-range integers —
+    ///   including the alpha=0 pixel whose raw RGB is non-zero while the
+    ///   bilinear path would return transparent.
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn sample_x4_u8(
+        input: &[u8],
+        stride: usize,
+        width_f: f32,
+        height_f: f32,
+        xf: __m128,
+        yf: __m128,
+    ) -> [__m128i; 4] {
+        let zero = _mm_setzero_ps();
+        let ones = _mm_set1_ps(1.0);
+        let x0f = _mm_floor_ps(xf);
+        let y0f = _mm_floor_ps(yf);
+        let fx = _mm_sub_ps(xf, x0f);
+        let fy = _mm_sub_ps(yf, y0f);
+        let x1f = _mm_add_ps(x0f, ones);
+        let y1f = _mm_add_ps(y0f, ones);
+
+        let eps_v = _mm_set1_ps(EPSILON);
+        let w_v = _mm_set1_ps(width_f);
+        let h_v = _mm_set1_ps(height_f);
+        let thresh = _mm_set1_ps(ALPHA_THRESHOLD);
+
+        // Fast path: fx < EPSILON && fy < EPSILON (both, as the scalar
+        // path requires) — a missing fy compare would wrongly take the
+        // raw-pixel fast path for (integer x, fractional y) lanes.
+        let fast = _mm_and_ps(_mm_cmplt_ps(fx, eps_v), _mm_cmplt_ps(fy, eps_v));
+        let x0_in = _mm_and_ps(_mm_cmpge_ps(x0f, zero), _mm_cmplt_ps(x0f, w_v));
+        let y0_in = _mm_and_ps(_mm_cmpge_ps(y0f, zero), _mm_cmplt_ps(y0f, h_v));
+        let fast_mask = _mm_and_ps(fast, _mm_and_ps(x0_in, y0_in));
+
+        let in_x0 = _mm_and_ps(_mm_cmpge_ps(x0f, zero), _mm_cmplt_ps(x0f, w_v));
+        let in_x1 = _mm_and_ps(_mm_cmpge_ps(x1f, zero), _mm_cmplt_ps(x1f, w_v));
+        let in_y0 = _mm_and_ps(_mm_cmpge_ps(y0f, zero), _mm_cmplt_ps(y0f, h_v));
+        let in_y1 = _mm_and_ps(_mm_cmpge_ps(y1f, zero), _mm_cmplt_ps(y1f, h_v));
+        let in00 = _mm_and_ps(in_x0, in_y0);
+        let in10 = _mm_and_ps(in_x1, in_y0);
+        let in01 = _mm_and_ps(in_x0, in_y1);
+        let in11 = _mm_and_ps(in_x1, in_y1);
+
+        // integer parts: select(valid, cvttps2dq, 0) — bit-exact with the
+        // scalar `if in_bounds { coord_index } else { 0 }` (out-of-range/NaN
+        // lanes yield 0x8000_0000 and are replaced by 0 — never observable)
+        let x0i = select(
+            _mm_or_ps(in00, in01),
+            _mm_castsi128_ps(_mm_cvttps_epi32(x0f)),
+            zero,
+        );
+        let x1i = select(
+            _mm_or_ps(in10, in11),
+            _mm_castsi128_ps(_mm_cvttps_epi32(x1f)),
+            zero,
+        );
+        let y0i = select(
+            _mm_or_ps(in00, in10),
+            _mm_castsi128_ps(_mm_cvttps_epi32(y0f)),
+            zero,
+        );
+        let y1i = select(
+            _mm_or_ps(in01, in11),
+            _mm_castsi128_ps(_mm_cvttps_epi32(y1f)),
+            zero,
+        );
+
+        // per-corner offsets (lanes = pixels): y * stride + x * 4 — the same
+        // offsets the scalar path computes from the same coordinates
+        let x0m = _mm_mullo_epi32(_mm_castps_si128(x0i), _mm_set1_epi32(4));
+        let x1m = _mm_mullo_epi32(_mm_castps_si128(x1i), _mm_set1_epi32(4));
+        let y0m = _mm_mullo_epi32(_mm_castps_si128(y0i), _mm_set1_epi32(stride as i32));
+        let y1m = _mm_mullo_epi32(_mm_castps_si128(y1i), _mm_set1_epi32(stride as i32));
+        let mut offs00 = [0i32; 4];
+        let mut offs10 = [0i32; 4];
+        let mut offs01 = [0i32; 4];
+        let mut offs11 = [0i32; 4];
+        _mm_storeu_si128(offs00.as_mut_ptr() as *mut __m128i, _mm_add_epi32(y0m, x0m));
+        _mm_storeu_si128(offs10.as_mut_ptr() as *mut __m128i, _mm_add_epi32(y0m, x1m));
+        _mm_storeu_si128(offs01.as_mut_ptr() as *mut __m128i, _mm_add_epi32(y1m, x0m));
+        _mm_storeu_si128(offs11.as_mut_ptr() as *mut __m128i, _mm_add_epi32(y1m, x1m));
+        let to_offs = |o: [i32; 4]| [o[0] as usize, o[1] as usize, o[2] as usize, o[3] as usize];
+
+        let c00 = load_corner_u8(input, to_offs(offs00)); // doubles as the fast raw pixel
+        let c10 = load_corner_u8(input, to_offs(offs10));
+        let c01 = load_corner_u8(input, to_offs(offs01));
+        let c11 = load_corner_u8(input, to_offs(offs11));
+
+        // weights (lanes = pixels)
+        let inv_fx = _mm_sub_ps(ones, fx);
+        let inv_fy = _mm_sub_ps(ones, fy);
+        let w00 = _mm_mul_ps(inv_fx, inv_fy);
+        let w10 = _mm_mul_ps(fx, inv_fy);
+        let w01 = _mm_mul_ps(inv_fx, fy);
+        let w11 = _mm_mul_ps(fx, fy);
+
+        // alpha-weighted accumulation, corners in order — bit-exact (see the
+        // note above): each lane is one pixel; the mask-select replaces the
+        // per-corner branch
+        let mut total = zero;
+        let mut r_acc = zero;
+        let mut g_acc = zero;
+        let mut b_acc = zero;
+        let mut a_acc = zero;
+        // Per-corner validity: the scalar path loads `transparent()` for
+        // out-of-bounds corners, so the clamped dummy corner-00 pixel never
+        // contributes there (alpha 0 fails the `> ALPHA_THRESHOLD` branch).
+        // The clamped loads here DO have alpha 178, so each corner's
+        // alpha-threshold mask is ANDed with that corner's bounds validity —
+        // otherwise an out-of-bounds corner would leak the dummy pixel(0,0).
+        for (w_vec, c_vec, valid) in [
+            (w00, &c00, in00),
+            (w10, &c10, in10),
+            (w01, &c01, in01),
+            (w11, &c11, in11),
+        ] {
+            let a_v = c_vec[0];
+            let mask = _mm_and_ps(valid, _mm_cmpgt_ps(a_v, thresh));
+            let weight = _mm_and_ps(mask, _mm_mul_ps(w_vec, a_v));
+            total = _mm_add_ps(total, weight);
+            r_acc = _mm_add_ps(r_acc, _mm_mul_ps(c_vec[1], weight));
+            g_acc = _mm_add_ps(g_acc, _mm_mul_ps(c_vec[2], weight));
+            b_acc = _mm_add_ps(b_acc, _mm_mul_ps(c_vec[3], weight));
+            // scalar: `a += a00 * w00` inside the `a00 > ALPHA_THRESHOLD`
+            // branch — the same masked weight (a00 * w00 == weight).
+            a_acc = _mm_add_ps(a_acc, weight);
+        }
+
+        // normalize (total > threshold) + fast-path select + from_f — bit-exact:
+        // the scalar path computes from_f of the same values; total = +0.0
+        // lanes (all corners masked) get inv_w = +inf and r*inf = NaN, and
+        // from_f's NaN guard routes them to 0 = transparent — the same bits;
+        // fast lanes select the raw corner-00 channel (see the note above).
+        let inv_w = _mm_div_ps(ones, total);
+        let norm_mask = _mm_cmpgt_ps(total, thresh);
+        let a_out = from_f_x4_u8(select(fast_mask, c00[0], select(norm_mask, a_acc, zero)));
+        let r_out = from_f_x4_u8(select(
+            fast_mask,
+            c00[1],
+            select(norm_mask, _mm_mul_ps(r_acc, inv_w), zero),
+        ));
+        let g_out = from_f_x4_u8(select(
+            fast_mask,
+            c00[2],
+            select(norm_mask, _mm_mul_ps(g_acc, inv_w), zero),
+        ));
+        let b_out = from_f_x4_u8(select(
+            fast_mask,
+            c00[3],
+            select(norm_mask, _mm_mul_ps(b_acc, inv_w), zero),
+        ));
+        [a_out, r_out, g_out, b_out]
+    }
+
+    /// from_f for 4 lanes (one channel): the same clamp selects (NaN -> v) +
+    /// 0.5 + truncating pack. NaN lanes are routed to 0 like the scalar
+    /// path's NaN guard (`as u8` of NaN is 0). The i32 -> byte narrowing is
+    /// unsigned-exact for every value the clamp can produce: the value is
+    /// biased by -128 before the two signed packs (so every lane fits the
+    /// i16/i8 signed ranges — a direct pack would saturate 128..255 to
+    /// +127) and 128 is added back with a wrapping byte add; the pack tail
+    /// bytes are discarded by the lane mask. Byte-exact: v -> byte(v) for
+    /// v in [0, 255], NaN -> 0 (0 - 128 = -128 -> 0x80 -> +128 = 0x00).
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn from_f_x4_u8(v: __m128) -> __m128i {
+        let zero = _mm_setzero_ps();
+        let c = select(_mm_cmplt_ps(v, zero), zero, v);
+        let c = select(_mm_cmpgt_ps(c, _mm_set1_ps(255.0)), _mm_set1_ps(255.0), c);
+        let c = select(_mm_cmpunord_ps(c, c), zero, _mm_add_ps(c, _mm_set1_ps(0.5)));
+        let i = _mm_cvttps_epi32(c);
+        let d = _mm_sub_epi32(i, _mm_set1_epi32(128));
+        let i16 = _mm_packs_epi32(d, _mm_setzero_si128());
+        let b = _mm_packs_epi16(i16, _mm_setzero_si128());
+        let b = _mm_add_epi8(b, _mm_set1_epi8(-128));
+        _mm_and_si128(b, _mm_set_epi32(0, 0, 0, -1))
+    }
+
+    /// 4 pixels' blend_pixels (lanes = pixels). Byte-exact: the unpack
+    /// (u8 -> f32) equals the scalar `to_f`, the multiply-adds run the same
+    /// per-channel operation sequence per lane, and the final `from_f` is the
+    /// same select form + NaN guard.
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn blend_x4_u8(pa: [__m128i; 4], pb: [__m128i; 4], cov: __m128) -> [__m128i; 4] {
+        let zero = _mm_setzero_ps();
+        let ones = _mm_set1_ps(1.0);
+        let one_v = _mm_set1_ps(1.0);
+        let _ = one_v;
+        // coverage = clamp_scalar(coverage, 0.0, 1.0) — the same selects
+        let c = select(_mm_cmplt_ps(cov, zero), zero, cov);
+        let c = select(_mm_cmpgt_ps(c, ones), ones, c);
+        let inv_c = _mm_sub_ps(ones, c);
+        let mut out = [_mm_setzero_si128(); 4];
+        for ch in 0..4 {
+            // to_f: u8 -> f32, the raw value (zero-extend + cvtdq2ps)
+            let av = _mm_cvtepi32_ps(_mm_unpacklo_epi16(
+                _mm_unpacklo_epi8(pa[ch], _mm_setzero_si128()),
+                _mm_setzero_si128(),
+            ));
+            let bv = _mm_cvtepi32_ps(_mm_unpacklo_epi16(
+                _mm_unpacklo_epi8(pb[ch], _mm_setzero_si128()),
+                _mm_setzero_si128(),
+            ));
+            // from_f(pixel_a*inv + pixel_b*cov) — the same per-channel
+            // operation sequence per lane
+            let v = _mm_add_ps(_mm_mul_ps(av, inv_c), _mm_mul_ps(bv, c));
+            out[ch] = from_f_x4_u8(v);
+        }
+        out
+    }
+
+    /// The vectorized general-case block: 4 pixels' scalar-enumerated
+    /// coordinates + coverage -> vectorized sample + blend -> one 16-byte
+    /// store.
+    #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::too_many_arguments)] // one arg per scalar-loop live value
+    unsafe fn general_x4_u8(
+        input: &[u8],
+        stride: usize,
+        width_f: f32,
+        height_f: f32,
+        bx: [f32; 4],
+        by: [f32; 4],
+        sxf: [f32; 4],
+        syf: [f32; 4],
+        cov: [f32; 4],
+        out_row: &mut [u8],
+        x: usize,
+    ) {
+        let xf = _mm_loadu_ps(bx.as_ptr());
+        let yf = _mm_loadu_ps(by.as_ptr());
+        let border = sample_x4_u8(input, stride, width_f, height_f, xf, yf);
+        let sxf_v = _mm_loadu_ps(sxf.as_ptr());
+        let syf_v = _mm_loadu_ps(syf.as_ptr());
+        let shifted = sample_x4_u8(input, stride, width_f, height_f, sxf_v, syf_v);
+        let cov_v = _mm_loadu_ps(cov.as_ptr());
+        let out = blend_x4_u8(border, shifted, cov_v);
+        // transpose channel-major u8x4 vecs (lanes = pixels) to pixel-major
+        // [px0.ARGB, px1.ARGB, px2.ARGB, px3.ARGB] and store 16 bytes
+        // (contiguous: x + 4 <= width so the 16 bytes are within the row)
+        let t0 = _mm_unpacklo_epi8(out[0], out[1]); // [A0,R0,A1,R1,A2,R2,A3,R3]
+        let t1 = _mm_unpacklo_epi8(out[2], out[3]); // [G0,B0,G1,B1,G2,B2,G3,B3]
+        let t2 = _mm_unpacklo_epi16(t0, t1); // [px0.ARGB, px1.ARGB, px2.ARGB, px3.ARGB]
+        let row16: [u8; 16] = unsafe { std::mem::transmute(t2) };
+        // SAFETY: x + 4 <= width and out_stride >= width * 4, so the 16 bytes
+        // are within the row.
+        unsafe {
+            (out_row.as_mut_ptr().add(x * 4) as *mut [u8; 16]).write_unaligned(row16);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)] // mirrors the scalar loop's live-value set
+    pub(super) unsafe fn general_block_u8(
+        ctx: &KCtx,
+        input: &[u8],
+        in_stride: usize,
+        out_row: &mut [u8],
+        x0: usize,
+        eff_plus_feather: f32,
+        eff_minus_feather: f32,
+        neg_eff_plus_feather: f32,
+        neg_eff_minus_feather: f32,
+        feather_inv: f32,
+        dist: &mut f32,
+        proj_len: &mut f32,
+        sample_x: &mut f32,
+        sample_y: f32,
+    ) {
+        // Enumerate the 4 pixels with exactly the same expressions and
+        // accumulation order as the scalar loop (per-pixel border/shifted
+        // coordinates, coverage and region decision).
+        let mut bx = [0f32; 4];
+        let mut by = [0f32; 4];
+        let mut sxf = [0f32; 4];
+        let mut syf = [0f32; 4];
+        let mut cov = [0f32; 4];
+        let (mut d, mut p, mut s) = (*dist, *proj_len, *sample_x);
+        for i in 0..4 {
+            let border_x = ctx.anchor_x + p * ctx.para_x;
+            let border_y = ctx.anchor_y + p * ctx.para_y;
+            bx[i] = border_x;
+            by[i] = border_y;
+            // per-pixel region: same comparisons, same order as the scalar loop
+            if d > eff_plus_feather {
+                sxf[i] = s - ctx.shift_vec_x;
+                syf[i] = sample_y - ctx.shift_vec_y;
+                cov[i] = 1.0;
+            } else if d < neg_eff_minus_feather {
+                sxf[i] = s + ctx.shift_vec_x;
+                syf[i] = sample_y + ctx.shift_vec_y;
+                cov[i] = 1.0;
+            } else if d > eff_minus_feather {
+                sxf[i] = s - ctx.shift_vec_x;
+                syf[i] = sample_y - ctx.shift_vec_y;
+                cov[i] = (d - eff_minus_feather) * feather_inv;
+            } else if d < neg_eff_plus_feather {
+                sxf[i] = s + ctx.shift_vec_x;
+                syf[i] = sample_y + ctx.shift_vec_y;
+                cov[i] = (neg_eff_plus_feather - d) * feather_inv;
+            } else {
+                sxf[i] = border_x;
+                syf[i] = border_y;
+                cov[i] = 0.0;
+            }
+            d += ctx.perp_x;
+            p += ctx.para_x;
+            s += 1.0;
+        }
+        *dist = d;
+        *proj_len = p;
+        *sample_x = s;
+        unsafe {
+            general_x4_u8(
+                input,
+                in_stride,
+                ctx.input_width_f,
+                ctx.input_height_f,
+                bx,
+                by,
+                sxf,
+                syf,
+                cov,
+                out_row,
+                x0,
+            );
+        }
+    }
+
+    #[cfg(test)]
+    mod x4_equiv_tests {
+        //! Byte-exactness tests of the SSE4.1 4-pixel block against the
+        //! scalar general case at randomized coordinates (in range, out of
+        //! range, integer fast-path, -0.0 and non-finite). On a machine
+        //! without SSE4.1 these tests vacuously pass: the runtime-detected
+        //! fallback is the scalar loop itself, which the golden tests cover.
+
+        use super::super::{blend_pixels, sample_bilinear, sse41_available, store_at, KCtx};
+        use super::{blend_x4_u8, general_block_u8, sample_x4_u8};
+        use std::arch::x86_64::*;
+
+        fn lcg(state: &mut u64) -> u64 {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *state >> 33
+        }
+
+        fn rand_input(w: usize, h: usize, stride: usize, state: &mut u64) -> Vec<u8> {
+            let mut v = vec![0u8; stride * h];
+            for y in 0..h {
+                for x in 0..w {
+                    for c in 0..4 {
+                        v[y * stride + x * 4 + c] = (lcg(state) & 0xff) as u8;
+                    }
+                }
+            }
+            v
+        }
+
+        /// Low 4 bytes per channel vec = [lane0, lane1, lane2, lane3].
+        fn lane_bytes(v: std::arch::x86_64::__m128i) -> [u8; 16] {
+            unsafe { std::mem::transmute::<__m128i, [u8; 16]>(v) }
+        }
+
+        #[test]
+        fn sample_x4_matches_scalar() {
+            if !sse41_available() {
+                return;
+            }
+            let mut st = 0x243F_6A88_85A3_08D3u64;
+            let (w, h, stride) = (13usize, 9usize, 56usize);
+            let input = rand_input(w, h, stride, &mut st);
+            let (wf, hf) = (w as f32, h as f32);
+            // Special coordinates: integer fast path, -0.0, out of range on
+            // every side, and non-finite (the scalar and x4 paths must agree
+            // bit-for-bit on all of them).
+            let specials = [
+                0.0f32,
+                -0.0,
+                5.0,
+                12.0,
+                -1.5,
+                13.0,
+                -3.25,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NAN,
+                8.999_999,
+                12.0 + f32::EPSILON * 64.0,
+            ];
+            for batch in 0..600usize {
+                let mut xs = [0f32; 4];
+                let mut ys = [0f32; 4];
+                for i in 0..4 {
+                    if (batch + i) % 3 == 0 {
+                        xs[i] = specials[(batch * 4 + i) % specials.len()];
+                        ys[i] = specials[(batch * 7 + i * 5) % specials.len()];
+                    } else {
+                        xs[i] = -2.5 + (lcg(&mut st) % 4000) as f32 * 0.005;
+                        ys[i] = -2.5 + (lcg(&mut st) % 3000) as f32 * 0.005;
+                    }
+                }
+                unsafe {
+                    let out = sample_x4_u8(
+                        &input,
+                        stride,
+                        wf,
+                        hf,
+                        _mm_loadu_ps(xs.as_ptr()),
+                        _mm_loadu_ps(ys.as_ptr()),
+                    );
+                    for i in 0..4 {
+                        let scalar = sample_bilinear::<u8>(&input, stride, wf, hf, xs[i], ys[i]);
+                        for c in 0..4 {
+                            assert_eq!(
+                                lane_bytes(out[c])[i],
+                                scalar[c],
+                                "sample mismatch px {i} ch {c} at ({}, {})",
+                                xs[i],
+                                ys[i]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn blend_x4_matches_scalar() {
+            if !sse41_available() {
+                return;
+            }
+            let mut st = 0x1319_8A2E_0370_7344u64;
+            for _ in 0..800 {
+                let mut px = [[0u8; 4]; 4];
+                for p in px.iter_mut() {
+                    for c in p.iter_mut() {
+                        *c = (lcg(&mut st) & 0xff) as u8;
+                    }
+                }
+                let cov = [
+                    (lcg(&mut st) % 2001) as f32 * 0.001 - 0.5,
+                    (lcg(&mut st) % 2001) as f32 * 0.001 - 0.5,
+                    (lcg(&mut st) % 2001) as f32 * 0.001 - 0.5,
+                    (lcg(&mut st) % 2001) as f32 * 0.001 - 0.5,
+                ];
+                let mut chv = [unsafe { _mm_setzero_si128() }; 4];
+                for c in 0..4 {
+                    let mut b = [0u8; 16];
+                    for i in 0..4 {
+                        b[i] = px[i][c];
+                    }
+                    chv[c] = unsafe { std::mem::transmute::<[u8; 16], __m128i>(b) };
+                }
+                unsafe {
+                    let out = blend_x4_u8(chv, chv, _mm_loadu_ps(cov.as_ptr()));
+                    for i in 0..4 {
+                        // cov=0 lanes exercise pa==pb: the blend degenerates
+                        // to from_f(a) on both paths.
+                        let scalar = blend_pixels::<u8>(px[i], px[i], cov[i]);
+                        for c in 0..4 {
+                            assert_eq!(lane_bytes(out[c])[i], scalar[c], "blend px {i} ch {c}");
+                        }
+                    }
+                }
+            }
+        }
+
+        /// The scalar reference: the general-case loop body of
+        /// `process_rows_both` verbatim (same expressions, same order).
+        #[allow(clippy::too_many_arguments)]
+        fn scalar_ref(
+            ctx: &KCtx,
+            input: &[u8],
+            in_stride: usize,
+            out_row: &mut [u8],
+            width: usize,
+            eff_plus_feather: f32,
+            eff_minus_feather: f32,
+            neg_eff_plus_feather: f32,
+            neg_eff_minus_feather: f32,
+            feather_inv: f32,
+            dist: &mut f32,
+            proj_len: &mut f32,
+            sample_x: &mut f32,
+            sample_y: f32,
+        ) {
+            for x in 0..width {
+                let border_x = ctx.anchor_x + *proj_len * ctx.para_x;
+                let border_y = ctx.anchor_y + *proj_len * ctx.para_y;
+                let px = if *dist > eff_plus_feather {
+                    sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        *sample_x - ctx.shift_vec_x,
+                        sample_y - ctx.shift_vec_y,
+                    )
+                } else if *dist < neg_eff_minus_feather {
+                    sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        *sample_x + ctx.shift_vec_x,
+                        sample_y + ctx.shift_vec_y,
+                    )
+                } else if *dist > eff_minus_feather {
+                    let border_pixel = sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        border_x,
+                        border_y,
+                    );
+                    let shifted_pixel = sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        *sample_x - ctx.shift_vec_x,
+                        sample_y - ctx.shift_vec_y,
+                    );
+                    blend_pixels(
+                        border_pixel,
+                        shifted_pixel,
+                        (*dist - eff_minus_feather) * feather_inv,
+                    )
+                } else if *dist < neg_eff_plus_feather {
+                    let border_pixel = sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        border_x,
+                        border_y,
+                    );
+                    let shifted_pixel = sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        *sample_x + ctx.shift_vec_x,
+                        sample_y + ctx.shift_vec_y,
+                    );
+                    blend_pixels(
+                        border_pixel,
+                        shifted_pixel,
+                        (neg_eff_plus_feather - *dist) * feather_inv,
+                    )
+                } else {
+                    sample_bilinear::<u8>(
+                        input,
+                        in_stride,
+                        ctx.input_width_f,
+                        ctx.input_height_f,
+                        border_x,
+                        border_y,
+                    )
+                };
+                store_at::<u8>(out_row, x, px);
+                *sample_x += 1.0;
+                *dist += ctx.perp_x;
+                *proj_len += ctx.para_x;
+            }
+        }
+
+        #[test]
+        fn general_block_matches_scalar() {
+            if !sse41_available() {
+                return;
+            }
+            let mut st = 0xBB67_AE85_84CA_A73Bu64;
+            let (w, h, stride) = (13usize, 9usize, 56usize);
+            let input = rand_input(w, h, stride, &mut st);
+            let out_width = 16usize;
+            for _ in 0..600 {
+                let eff = 0.5 + (lcg(&mut st) % 1000) as f32 * 0.005;
+                let feather = 0.25 + (lcg(&mut st) % 400) as f32 * 0.005;
+                let (epf, emf) = (eff + feather, eff - feather);
+                let (nepf, nemf) = (-eff + feather, -eff - feather);
+                let finv = 1.0 / (2.0 * feather);
+                let ctx = KCtx {
+                    width: out_width as i32,
+                    height: 6,
+                    input_width: w as i32,
+                    input_height: h as i32,
+                    input_width_f: w as f32,
+                    input_height_f: h as f32,
+                    anchor_x: -3.0 + (lcg(&mut st) % 1700) as f32 * 0.01,
+                    anchor_y: -2.0 + (lcg(&mut st) % 1200) as f32 * 0.01,
+                    eff,
+                    shift_vec_x: -1.0 + (lcg(&mut st) % 400) as f32 * 0.01,
+                    shift_vec_y: -1.0 + (lcg(&mut st) % 400) as f32 * 0.01,
+                    perp_x: 0.5 + (lcg(&mut st) % 300) as f32 * 0.01,
+                    perp_y: 0.0,
+                    para_x: -0.5 + (lcg(&mut st) % 300) as f32 * 0.01,
+                    para_y: 0.0,
+                    output_origin_x: 0.0,
+                    output_origin_y: 0.0,
+                };
+                // Start values spread across all four regions: dist0 sweeps
+                // [-eff-feather-2, eff+feather+2]; sample_x can leave the
+                // input horizontally (out-of-range corners).
+                let span = 2.0 * (eff + feather) + 4.0;
+                let dist0 = -(eff + feather) - 2.0 + (lcg(&mut st) % 4001) as f32 * span / 4000.0;
+                let proj0 = -1.0 + (lcg(&mut st) % 200) as f32 * 0.01;
+                let sx0 = -2.0 + (lcg(&mut st) % 2000) as f32 * 0.01;
+                let sy0 = -1.0 + (lcg(&mut st) % 1100) as f32 * 0.01;
+                let mut out_x4 = vec![0u8; out_width * 4];
+                let mut out_ref = vec![0u8; out_width * 4];
+                let (d1, p1, s1) = (dist0, proj0, sx0);
+                unsafe {
+                    general_block_u8(
+                        &ctx,
+                        &input,
+                        stride,
+                        &mut out_x4,
+                        0,
+                        epf,
+                        emf,
+                        nepf,
+                        nemf,
+                        finv,
+                        &mut { d1 },
+                        &mut { p1 },
+                        &mut { s1 },
+                        sy0,
+                    );
+                }
+                let (d2, p2, s2) = (dist0, proj0, sx0);
+                scalar_ref(
+                    &ctx,
+                    &input,
+                    stride,
+                    &mut out_ref,
+                    4, // the block covers exactly 4 pixels (x0 = 0)
+                    epf,
+                    emf,
+                    nepf,
+                    nemf,
+                    finv,
+                    &mut { d2 },
+                    &mut { p2 },
+                    &mut { s2 },
+                    sy0,
+                );
+                assert_eq!(
+                    out_x4[..16],
+                    out_ref[..16],
+                    "block mismatch (dist0={dist0})"
+                );
+            }
+        }
+    }
 }
