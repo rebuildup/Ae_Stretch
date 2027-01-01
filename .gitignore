@@ -401,3 +401,7 @@ asset/*.mp4
 /.claude/skills/system-quality
 /.claude/skills/writing-discipline
 # skills:end
+# XcodeGen macOS migration (project.yml is source of truth)
+/Stretch.xcodeproj/
+/build/
+/.env.local

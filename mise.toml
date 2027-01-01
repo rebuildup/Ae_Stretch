@@ -3,6 +3,7 @@
 
 [tools]
 bun = "1.4.2"
+xcodegen = "2.46.0"  # macOS build (folded from PR #3)
 
 [tasks.info]
 run = """
@@ -28,3 +29,47 @@ if [ ! -f core/Cargo.toml ]; then
 fi
 cargo fmt --check && cargo clippy -- -D warnings && cargo test --workspace && cargo test --workspace --release
 """
+
+# --- macOS (XcodeGen) build/verify environment (folded from PR #3, SDK 25.6) ---
+
+[env]
+AE_PLUGIN_NAME = "Stretch"
+AE_PLUGIN_KIND = "effect"
+
+[tasks.sdk-path]
+description = "Print the resolved Adobe After Effects SDK path"
+run = "bash scripts/ae-macos.sh sdk-path"
+
+[tasks.generate]
+run = "bash scripts/ae-macos.sh generate"
+
+[tasks.build]
+run = "bash scripts/ae-macos.sh build Debug"
+
+[tasks.build-release]
+run = "bash scripts/ae-macos.sh build Release"
+
+[tasks.verify]
+run = "bash scripts/ae-macos.sh verify Debug"
+
+[tasks.verify-release]
+run = "bash scripts/ae-macos.sh verify Release"
+
+[tasks.install]
+run = "bash scripts/ae-macos.sh install Debug"
+
+[tasks.install-release]
+run = "bash scripts/ae-macos.sh install Release"
+
+[tasks.uninstall]
+run = "bash scripts/ae-macos.sh uninstall"
+
+[tasks.ae-reveal]
+run = "bash scripts/ae-macos.sh reveal"
+
+[tasks.clean]
+run = "bash scripts/ae-macos.sh clean"
+
+[tasks.check]
+description = "Build and verify locally without installing in After Effects"
+run = ["bash scripts/ae-macos.sh build Debug", "bash scripts/ae-macos.sh verify Debug"]
