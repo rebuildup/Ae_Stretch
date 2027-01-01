@@ -1,8 +1,11 @@
 # Reference harness for the legacy Stretch render kernel (SUPERVISION.md §5.3).
 #
-#   make -C ref            build the golden generator and the bench library (-O2)
-#   make -C ref golden     (re)generate verify/golden/ raw dumps + manifest.json
-#   make -C ref clean      remove build artifacts
+#   make -C ref               build the golden generator and the bench library (-O2)
+#   make -C ref golden        (re)generate verify/golden/ raw dumps + manifest.json
+#   make -C ref hostcheck     E2E: NEW host layer + real Rust staticlib vs golden
+#                             (requires cargo build --release -p render-ffi in ../core;
+#                             cross-checks the hostcheck case table against manifest.json)
+#   make -C ref clean         remove build artifacts
 #
 # GOLDEN_OUT overrides the output directory (default ../verify/golden), e.g.
 #   make -C ref golden GOLDEN_OUT=.tmp/golden-check

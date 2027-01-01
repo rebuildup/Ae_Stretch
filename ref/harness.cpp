@@ -243,25 +243,28 @@ struct CaseDef {
     uint32_t seed;
     int in_pad;  // extra bytes per input row beyond width*px
     int out_pad; // extra bytes per output row
+    int ds_num, ds_den; // PF_InData downsample ratio; 1/1 except downsample_2_1
+                        // (num/den = 1/2 -> factor den/num = 2, effective shift halved)
 };
 
 const CaseDef kCases[] = {
-    { "shift0_copy",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3 },
-    { "tiny_shift_copy",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8 },
-    { "micro_shift_both",       24, 16, 0.02f,  90.0f, 1, 12,  8,   0,  3,  1,  1 },
-    { "horiz_both",             40, 28, 25.0f,  90.0f, 1, 13,  9,   0,  4,  0,  4 },
-    { "horiz_forward",          40, 28, 25.0f,  90.0f, 2, 13,  9,   0,  5,  2,  6 },
-    { "horiz_backward",         40, 28, 25.0f,  90.0f, 3, 27, 19,   0,  6,  2,  6 },
-    { "vert_both",              32, 40, 30.0f,   0.0f, 1, 16, 20,   0,  7,  4,  0 },
-    { "diag_both",              36, 26, 28.0f,  45.0f, 1, 18, 13,   0,  8,  8,  8 },
-    { "diag_forward_odd",       33, 25, 33.0f,  37.0f, 2, 17, 12,   1,  9,  3,  5 },
-    { "diag_backward",          33, 25, 19.0f, 143.0f, 3, 17, 12,   0, 10,  1,  7 },
-    { "anchor_offscreen_neg",   28, 20, 15.0f,  63.0f, 1, -40, -25, 0, 11,  0,  2 },
-    { "anchor_offscreen_pos",   28, 20, 15.0f,  63.0f, 2, 200, 150, 0, 12,  6,  6 },
-    { "odd_width_halfalpha_edge", 33, 21, 11.0f, 90.0f, 2, 17, 10,   1, 13,  1,  1 },
-    { "upper_limit_slider",     16, 12, 500.0f, 90.0f, 1,  8,  6,   0, 14,  0,  0 },
-    { "boundary_last_rowcol",   34, 22, 17.0f,  90.0f, 1, 33, 21,   1, 15,  2,  2 },
-    { "negative_angle",         30, 22, 23.0f, -45.0f, 2, 15, 11,   0, 16,  4,  4 },
+    { "shift0_copy",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3, 1, 1 },
+    { "tiny_shift_copy",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8, 1, 1 },
+    { "micro_shift_both",       24, 16, 0.02f,  90.0f, 1, 12,  8,   0,  3,  1,  1, 1, 1 },
+    { "horiz_both",             40, 28, 25.0f,  90.0f, 1, 13,  9,   0,  4,  0,  4, 1, 1 },
+    { "horiz_forward",          40, 28, 25.0f,  90.0f, 2, 13,  9,   0,  5,  2,  6, 1, 1 },
+    { "horiz_backward",         40, 28, 25.0f,  90.0f, 3, 27, 19,   0,  6,  2,  6, 1, 1 },
+    { "vert_both",              32, 40, 30.0f,   0.0f, 1, 16, 20,   0,  7,  4,  0, 1, 1 },
+    { "diag_both",              36, 26, 28.0f,  45.0f, 1, 18, 13,   0,  8,  8,  8, 1, 1 },
+    { "diag_forward_odd",       33, 25, 33.0f,  37.0f, 2, 17, 12,   1,  9,  3,  5, 1, 1 },
+    { "diag_backward",          33, 25, 19.0f, 143.0f, 3, 17, 12,   0, 10,  1,  7, 1, 1 },
+    { "anchor_offscreen_neg",   28, 20, 15.0f,  63.0f, 1, -40, -25, 0, 11,  0,  2, 1, 1 },
+    { "anchor_offscreen_pos",   28, 20, 15.0f,  63.0f, 2, 200, 150, 0, 12,  6,  6, 1, 1 },
+    { "odd_width_halfalpha_edge", 33, 21, 11.0f, 90.0f, 2, 17, 10,   1, 13,  1,  1, 1, 1 },
+    { "upper_limit_slider",     16, 12, 500.0f, 90.0f, 1,  8,  6,   0, 14,  0,  0, 1, 1 },
+    { "boundary_last_rowcol",   34, 22, 17.0f,  90.0f, 1, 33, 21,   1, 15,  2,  2, 1, 1 },
+    { "negative_angle",         30, 22, 23.0f, -45.0f, 2, 15, 11,   0, 16,  4,  4, 1, 1 },
+    { "downsample_2_1",         32, 24, 20.0f,  37.0f, 1, 16, 12,   0, 17,  2,  3, 1, 2 },
 };
 
 const int kDepths[] = { 8, 16, 32 };
@@ -299,8 +302,8 @@ RenderOutcome run_legacy(const CaseDef& c, int depth, std::vector<uint8_t>& in_b
 
     PF_InData in_data;
     memset(&in_data, 0, sizeof in_data);
-    in_data.downsample_x.num = 1; in_data.downsample_x.den = 1;
-    in_data.downsample_y.num = 1; in_data.downsample_y.den = 1;
+    in_data.downsample_x.num = c.ds_num; in_data.downsample_x.den = c.ds_den;
+    in_data.downsample_y.num = c.ds_num; in_data.downsample_y.den = c.ds_den;
     in_data.time_scale = 1;
 
     PF_OutData out_data;
@@ -526,8 +529,21 @@ int main(int argc, char** argv)
             write_file_bytes(dir + "/input.raw", in_buf);
             write_file_bytes(dir + "/expected.raw", oc.out_buf);
 
-            char shift_s[32], angle_s[32];
-            std::snprintf(shift_s, sizeof shift_s, "%.9g", double(c.shift_amount));
+            // The manifest's shift_amount is the EFFECTIVE shift the render
+            // kernel received (legacy formula: shift / (den/num), guarded),
+            // which is what the Rust core consumes. raw_shift_amount and
+            // downsample keep the provenance. For 1/1 cases the effective
+            // shift equals the raw slider value bit-exactly.
+            const float ds_factor_x = (c.ds_num > 0 && c.ds_den != 0)
+                ? float(c.ds_den) / float(c.ds_num) : 1.0f;
+            const float ds_factor_y = (c.ds_num > 0 && c.ds_den != 0)
+                ? float(c.ds_den) / float(c.ds_num) : 1.0f;
+            const float ds = std::min(ds_factor_x, ds_factor_y);
+            const float effective_shift = (ds > 0.0f && std::isfinite(ds))
+                ? c.shift_amount / ds : c.shift_amount;
+            char shift_s[32], raw_shift_s[32], angle_s[32];
+            std::snprintf(shift_s, sizeof shift_s, "%.9g", double(effective_shift));
+            std::snprintf(raw_shift_s, sizeof raw_shift_s, "%.9g", double(c.shift_amount));
             std::snprintf(angle_s, sizeof angle_s, "%.9g", double(c.angle_deg));
 
             manifest += "    {\n";
@@ -541,6 +557,8 @@ int main(int argc, char** argv)
             manifest += "      \"out_stride\": " + std::to_string(oc.out_rowbytes) + ",\n";
             manifest += "      \"origin\": [" + std::to_string(oc.origin_h) + ", " + std::to_string(oc.origin_v) + "],\n";
             manifest += "      \"shift_amount\": " + std::string(shift_s) + ",\n";
+            manifest += "      \"raw_shift_amount\": " + std::string(raw_shift_s) + ",\n";
+            manifest += "      \"downsample\": [" + std::to_string(c.ds_num) + ", " + std::to_string(c.ds_den) + "],\n";
             manifest += "      \"angle_deg\": " + std::string(angle_s) + ",\n";
             manifest += "      \"direction\": " + std::to_string(c.direction) + ",\n";
             manifest += "      \"anchor\": [" + std::to_string(c.anchor_x) + ", " + std::to_string(c.anchor_y) + "],\n";

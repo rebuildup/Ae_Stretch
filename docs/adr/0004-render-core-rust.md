@@ -33,7 +33,7 @@ Issue #4 は「描画の主要処理を AE なしで試験できるライブラ�
 
 ## 検証結果（採用の裏付け）
 
-- golden 等価: 48組（16条件×3深度）すべて byte-exact（8/16bpp 完全一致、
+- golden 等価: 51組（17条件×3深度。downsample 2:1 を含む）すべて byte-exact（8/16bpp 完全一致、
   32bpp も max_abs_err=0・nonfinite=0、許容差 1e-6 を満たす）。
 - 新ホスト層 + 実Rust staticlib の E2E（hostcheck）: 32組 byte-exact。
 - fmt/clippy(-D warnings)/test（debug+release）全green、並行・失敗注入試験 green。

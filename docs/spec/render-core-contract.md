@@ -97,6 +97,11 @@ AcStatus stretch_render_frame(const AcParams*, const AcBuffer*, AcBuffer*, AcSta
 - 行 pad は読み書きしない。stride は `>= width * pixel_size` なら任意（奇数含む）。
 - 深度不一致（入力≠出力）は UnsupportedDepth。params の input 寸法と
   入力バッファ寸法の不一致は InvalidGeometry。
+- **エラー符号の仕様例外（裁定 2027-01-01 許可）**: 幅/高さ >16384 に対し
+  旧実装は `PF_Err_BAD_CALLBACK_PARAM`（516）を返した。本候補のホスト層は
+  主要な >16384 経路を旧実装同様 516 で先に拒否するが、ホスト事前検査を
+  通過した入力側寸法などの**全コア失敗は `PF_Err_INTERNAL_STRUCT_DAMAGED`（512）
+  に写像する例外**が残る（到達困難経路。旧516との差は本候補の許容差異とする）。
 
 ## 6. 等価性検証（受入1）
 
@@ -104,12 +109,12 @@ AcStatus stretch_render_frame(const AcParams*, const AcBuffer*, AcBuffer*, AcSta
   **`-ffp-contract=off` 固定**（横断裁定: GCC既定の縮約はプラットフォームで異なる。
   非縮約を参照契約とする）で compile した参照 harness が生成。
   `make -C ref golden` で再生成 byte-identical（CI が diff 検証）。
-- 固定入力: 16条件（シフト0/微小/上限500、水平/垂直/斜め/負角度、全方向、
+- 固定入力: 17条件（シフト0/微小/上限500、水平/垂直/斜め/負角度、全方向、
   画面外アンカー両側、奇数幅、半透明縁、最終行列、反例）× 深度8/16/32 ×
-  余白付きstride・奇数stride・異原点・透過含む = 48組。
+  余白付きstride・奇数stride・異原点・透過・downsample 2:1 含む = 51組。
 - 8/16bpp: **完全一致（byte精度）**。32bpp: 事前定義許容差
   「max_abs_err ≤ 1e-6/ch, nonfinite = 0」（ref 反復ばらつき = 0 を確認済み）。
-  **実測は全48組が byte-exact（max_abs_err=0, nonfinite=0）**。
+  **実測は全51組が byte-exact（max_abs_err=0, nonfinite=0）**。
 - **プラットフォーム横断の bit 一致は旧実装の性質として保証外**（横断裁定:
   libm の sinf/cosf・FMA 縮約は環境で異なり得る。CI（ubuntu）と参照環境の一致は
   `make -C ref golden` の diff で固定される）。
@@ -122,12 +127,15 @@ Win: `Win/Stretch.vcxproj` の4構成に PreBuildEvent（cargo build --release -
 render-ffi、x64/ARM64 triple）と `render_ffi.lib` リンクを追加。
 Mac: `project.yml` に Rust ビルドフェーズ（両arch + lipo）と `library: render_ffi`
 を追加。手順と未compile検証の範囲は `docs/build-rust-core.md`。
+Rust 側は `render-core`（純粋lib。workspace 内のテスト・bench からは **rlib** と
+して直接参照）と `render-ffi`（ホスト連結用 **staticlib**、`crate-type =
+["staticlib"]`）の2層構成で、ホストがリンクするのは staticlib のみ。
 
 ## 8. 検証入口
 
 | 入口 | 実行環境 | 状態 |
 | --- | --- | --- |
 | `core/` Rust 試験 + `make -C ref golden` 再生成diff + hostcheck | ubuntu CI（`core.yml`） | 実行可能（SDK不要） |
-| criterion bench（Rust vs 旧FFI） | `verify.yml` bench job（workflow_dispatch） | 改善証明の最終条件（ADR-0005） |
+| criterion bench（Rust vs 旧FFI） | `core.yml` bench job（`workflow_dispatch` gate付き） | 改善判定の最終条件（ADR-0005。測定済み: 改善否定的・回帰） |
 | aexlo 旧/新比較 | `verify.yml` aexlo job（win+mac） | **NOT_RUN**（SDK token失効・バイナリ不可） |
 | ae-a8n 実AE検証 | AEホスト（mac/win） | **NOT_RUN**（本環境にAEなし） |

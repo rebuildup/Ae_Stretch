@@ -1,9 +1,11 @@
 # ADR-0005: 性能目標と主要負荷の計測
 
 - 日付: 2027-01-01
-- 状態: 計測実施（ローカル）。**改善証明は未確定**（横断裁定: 静穐環境 CI での
-  再計測を最終条件とする）。
-- 関連: `verify/bench/results-2027-01-01.json`, `.github/workflows/verify.yml` bench job,
+- 状態: **改善否定的** — 主要負荷で回帰を測定（CI bench job 確定測定）。
+  最適化の追跡は別Issueとする（裁定 2027-01-01: 等価移行優先・性能是正は別Issue）。
+- 関連: `verify/bench/results-2027-01-01.json`（ローカル）,
+  `verify/bench/results-2027-01-01-ci.json`（CI確定測定）,
+  `.github/workflows/core.yml` bench job（workflow_dispatch gate付き）,
   SUPERVISION.md §5.4, Issue #4 受入3
 
 ## 主要負荷（事前指定）
@@ -56,7 +58,8 @@ run: https://github.com/rebuildup/Ae_Stretch/actions/runs/53126903172
 （`ref=4`、commit `a63ea5b`、ubuntu-latest、criterion 3連続実行、
 全データ: `verify/bench/results-2027-01-01-ci.json`）。
 
-**判定: 劣化（REGRESSION_MEASURED）。受入目標（主要負荷で中央値 ≥10% 改善）は
+**判定: 改善否定的（NEGATIVE）。主要負荷全条件で回帰を測定（REGRESSION_MEASURED）。
+受入目標（主要負荷で中央値 ≥10% 改善）は
 不達成であり、最適化完了とは主張しない。**
 
 主要負荷（heavy）の中央値比較:
