@@ -1,0 +1,86 @@
+{
+ "format_version": 1,
+ "date": "2027-01-01",
+ "source": "CI bench job (quiet environment), optimization round 4 of the perf-fix loop on branch 6 (PR #9 / Issue #6); final-condition measurement per ADR-0005",
+ "runs": [
+  {
+   "github_run": {
+    "id": 53186535369,
+    "commit": "45306f9",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53186535369"
+   },
+   "change": "perf: SSE4.1 4-pixel block path for the u8 both-direction general case (45306f9); byte-exact per the new x4-vs-scalar equivalence tests",
+   "per_run_in_median_rust_vs_ref": {
+    "heavy_1080p_d8": 1.2102,
+    "heavy_1080p_d16": 1.2124,
+    "heavy_1080p_d32": 1.1142,
+    "heavy_2160p_d8": 1.2385,
+    "heavy_2160p_d16": 1.2599,
+    "heavy_2160p_d32": 1.1155,
+    "light_1080p_d8": 1.0136,
+    "light_2160p_d8": 1.3724
+   },
+   "note": "fast runner of the three dispatches (ref 1080p_d8 median 12.951 ms)"
+  },
+  {
+   "github_run": {
+    "id": 53186547647,
+    "commit": "45306f9",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53186547647"
+   },
+   "per_run_in_median_rust_vs_ref": {
+    "heavy_1080p_d8": 1.1046,
+    "heavy_1080p_d16": 1.3133,
+    "heavy_1080p_d32": 1.3007,
+    "heavy_2160p_d8": 1.1237,
+    "heavy_2160p_d16": 1.3257,
+    "heavy_2160p_d32": 1.2649,
+    "light_1080p_d8": 1.2948,
+    "light_2160p_d8": 1.3095
+   },
+   "note": "slow runner (ref 1080p_d8 median 20.109 ms)"
+  },
+  {
+   "github_run": {
+    "id": 53186560269,
+    "commit": "45306f9",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53186560269"
+   },
+   "per_run_in_median_rust_vs_ref": {
+    "heavy_1080p_d8": 1.0701,
+    "heavy_1080p_d16": 1.2775,
+    "heavy_1080p_d32": 1.3325,
+    "heavy_2160p_d8": 1.0733,
+    "heavy_2160p_d16": 1.2767,
+    "heavy_2160p_d32": 1.3199,
+    "light_1080p_d8": 1.0209,
+    "light_2160p_d8": 1.4302
+   },
+   "note": "mid runner (ref 1080p_d8 median 17.989 ms)"
+  }
+ ],
+ "verdict": {
+  "metric": "median over the 3 dispatch runs of the in-run paired rust/ref median-time ratio (supervision ruling)",
+  "median_rust_vs_ref": {
+   "heavy_1080p_d8": 1.1046,
+   "heavy_1080p_d16": 1.2775,
+   "heavy_1080p_d32": 1.3007,
+   "heavy_2160p_d8": 1.1237,
+   "heavy_2160p_d16": 1.2767,
+   "heavy_2160p_d32": 1.2649,
+   "light_1080p_d8": 1.0209,
+   "light_2160p_d8": 1.3724
+  },
+  "conclusion": "IMPROVEMENT_NOT_PROVEN: no case reaches the <=1.05 acceptance; per the round-4 stop clause no further optimization rounds are run",
+  "measurement_validity_finding": "the in-run paired ratio itself is runner-state dependent for byte-identical code: light_2160p_d8 (fast-path only, code untouched since round 3) measured 0.970 in round 3 and 1.31..1.43 across today's three runs, and heavy_1080p_d32 swung 1.054 (round 3) -> 1.114/1.301/1.333 today; the deterministic Ir ratio of the unchanged d32 code path is 1.0547 (cachegrind, head 45306f9), matching round 3's time ratio 1.054 \u2014 i.e. the observed 1.30 medians are runner noise, not code regression, but the noise floor (+-25% or more) is larger than the residual effects being certified, so the <=1.05 time criterion is undecidable on this runner pool"
+ },
+ "ir_auxiliary": {
+  "note": "cachegrind Ir, deterministic, 20 iters, heavy 1920x1080 d32, head 45306f9",
+  "rust": 10863322719,
+  "ref": 10300229217,
+  "rust_vs_ref": 1.0547
+ }
+}

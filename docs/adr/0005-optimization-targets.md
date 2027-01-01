@@ -135,3 +135,33 @@ branch 6 の perf ループで 3 ラウンド実施（開発機では callgrind/
 - NOT_RUN: 実バイナリ比較（aexlo）は SDK token 更新まで不可、
   実AE検証（ae-a8n）はホスト不在。本測定はプロセス内 FFI 経由の
   カーネル比較であり、PiPL/ホスト層オーバーヘッドは含まない。
+
+## ラウンド4 (45306f9): SSE4.1 4画素ブロック化 + byte-exact性の実証
+
+監督裁定(ラウンド4)を実施: d8 専用の SSE4.1 4画素ブロック経路
+(lanes = 画素) を both 方向 general case に接続 (runtime detect + scalar fallback)、
+byte-exact を新規の同値試験で証明:
+
+- 試験: sample_x4/blend_x4/general_block vs scalar 経路を乱数座標 600+800+600
+  ケースで比較 (範囲外・整数 fast path・-0.0・非有限を含む)。byte-exact 契約維持。
+- **試験が3件の実バグを検出・修正** (commit 前に全て解決):
+  1. `from_f` の signed pack 連鎖が 128..255 を +127 に飽和
+     (−128 バイアス → pack → wrapping +128 → レーンマスクで修正),
+  2. `a_acc` だけがマスク済み weight を使わず
+     (範囲外コーナーのダミー画素が漏泄。スカラーは分岐内で `a += a00*w00`),
+  3. fast path 判定に `fy < EPSILON` が欠落 (整数x・小数y で raw fast path 誤発動)。
+- **CI bench (3回 dispatch, 53186535369/53186547647/53186560269, ラン内 paired 比
+  の中央値で判定)**: heavy 1080p d8 +10.5% / d16 +27.8% / d32 +30.1% /
+  2160p d8 +12.4% / d16 +27.7% / d32 +26.5% / light 1080p +2.1% / light 4K +37.2%。
+  **受入 (≤1.05) 未達**。ラウンド4の打ち止め条項により、これ以上の最適化ラウンドは実施しない。
+- **測定妥当性の発見**: ラン内 paired 比が byte-identical コードでも runner 状態に
+  依存する。light 4K (fast path のみ、ラウンド3からコード不変) は ラウンド3で 0.970 →
+  今回 1.31..1.43、heavy d32 (ラウンド4で x4 化せず) は 1.054 → 1.114/1.301/1.333。
+  決定論指標の Ir では d32 の残差は +5.47% (head 45306f9, cachegrind, rust/ref =
+  10,863,322,719 / 10,300,229,217 = 1.0547) でラウンド3の時間比 1.054 と一致 →
+  今回の 1.30 はコード退行ではなく runner ノイズ。**ノイズフロア (±25%以上) が
+  証明すべき残差 (5〜15%) より大きく、この runner pool では時間比による ≤1.05
+  判定は決定不能**。runner の固定 (self-hosted/pinned) または計数ベースの受入
+  指標への切替を監督に提議。
+- NOT_RUN: 実バイナリ比較 (aexlo; SDK token 失効)、実AE検証 (ae-a8n; ホスト不在)。
+  本測定はプロセス内 FFI 経由のカーネル比較。
