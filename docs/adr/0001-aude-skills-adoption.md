@@ -1,7 +1,7 @@
 # ADR-0001: aude-skills v0.21.0 採用（旧 project-init 0.3.0 からの移行）
 
 - Status: Accepted（Issue #1 / branch `1`）
-- Date: 2026-01-12（基準SHA `5c13a6d0edad8e7e3f9c51236c771e8a8274bfda` 時点の main を起点）
+- Date: 2027-01-01（移行コミット時点。起点: 基準SHA `5c13a6d0edad8e7e3f9c51236c771e8a8274bfda` の main）
 
 ## 決定
 
