@@ -10,25 +10,8 @@
 //!   fast path.
 
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
-use std::path::Path;
-
-fn build_ref_harness() {
-    use std::sync::OnceLock;
-    static BUILT: OnceLock<()> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ref");
-        cc::Build::new()
-            .cpp(true)
-            .opt_level(2)
-            .std("c++17")
-            .warnings(false)
-            .include(root.join("ae_stub"))
-            .file(root.join("reflib.cpp"))
-            .flag_if_supported("-pthread")
-            .cpp_link_stdlib("stdc++")
-            .compile("stretch_ref");
-    });
-}
+// Force the package lib (with its native link flags) into the bench link.
+use stretch_bench as _stretch_bench_link;
 
 #[allow(dead_code)]
 extern "C" {
@@ -132,8 +115,6 @@ fn make_input(width: usize, height: usize, depth: i32) -> Vec<u8> {
 }
 
 fn bench_case(c: &mut Criterion, load: Load, width: usize, height: usize, depth: i32) {
-    build_ref_harness();
-
     let px = pixel_bytes(depth);
     let out_w = width + load.expand as usize;
     let out_h = height

@@ -1,0 +1,25 @@
+[package]
+name = "stretch-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Criterion benchmarks: Rust render core vs the legacy kernel through FFI."
+license = "MIT"
+publish = false
+
+[build-dependencies]
+cc = "1.0"
+
+[dev-dependencies]
+criterion = "0.5"
+render-core = { path = "../render-core" }
+# Self-dependency: makes the bench/bin targets link the package lib, which
+# carries the build-script native link flags (ref harness + libstdc++).
+stretch-bench = { path = "." }
+
+[[bench]]
+name = "kernel"
+harness = false
+
+[[bin]]
+name = "probe"
+path = "src/bin/probe.rs"

@@ -10,10 +10,4 @@ publish = false
 # Intentionally none: the core is a pure algorithm library with no I/O.
 
 [dev-dependencies]
-criterion = "0.5"
-cc = "1.0"
 serde_json = "1.0"
-
-[[bench]]
-name = "kernel"
-harness = false

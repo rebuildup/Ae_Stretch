@@ -9,7 +9,7 @@
 # to regenerate into a scratch directory and diff against the committed files.
 
 CXX      ?= g++
-CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iae_stub -pthread
+CXXFLAGS ?= -O2 -std=c++17 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Iae_stub -pthread
 GOLDEN_OUT ?= ../verify/golden
 
 all: ref_harness libstretch_ref.a

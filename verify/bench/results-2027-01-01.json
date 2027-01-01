@@ -1,0 +1,278 @@
+{
+  "format_version": 1,
+  "date": "2027-01-01",
+  "conclusion": "IMPROVEMENT_NOT_PROVEN_LOCALLY: the development sandbox is a multi-tenant 2-vCPU host; identical benches varied 2-4x between runs (see per-run medians). Per SUPERVISION.md 5.4 the improvement proof for the main loads is re-measured in a quiet CI environment (verify.yml bench job, workflow_dispatch) as the final condition. No optimization-complete claim is made from this data.",
+  "environment": {
+    "machine": "shared sandbox, 2 vCPU, Intel Xeon E-2288G @ 3.70GHz",
+    "os": "Linux 7.3.11-hoody3 x86_64 (Debian)",
+    "rustc": "1.101.0 (4fe83d837 2026-12-22)",
+    "g++": "Debian 14.2.0-19 (-O2 -std=c++17 -ffp-contract=off)",
+    "threads": "both implementations spawn min(16, hardware_concurrency) = 2 worker threads",
+    "noise_note": "CPU contention from concurrent tenants; run-to-run medians of the same bench differ up to 4x"
+  },
+  "command": "cargo bench --bench kernel  (criterion 0.5, sample_size=20, warmup 1s, measurement 4s; 3 sequential runs)",
+  "loads": {
+    "heavy": "main load: angle 45 deg, direction Both, shift 60, anchor centered (general per-pixel branch, 2 alpha-weighted bilinear samples/pixel); depths 8/16/32; 1080p (1920x1080) and 4K (3840x2160)",
+    "light": "angle 90 deg, direction Forward, shift 30, anchor far right (whole-row FastRowSampler fast path); depth 8; 1080p and 4K"
+  },
+  "runs": {
+    "heavy_1080p_d16/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 64.409,
+        "run2": 49.71,
+        "run3": 51.221
+      },
+      "p95_ms_per_run": {
+        "run1": 75.552,
+        "run2": 56.165,
+        "run3": 56.808
+      },
+      "best_median_ms": 49.71,
+      "best_run": "run2"
+    },
+    "heavy_1080p_d16/rust_core": {
+      "median_ms_per_run": {
+        "run1": 70.632,
+        "run2": 60.276,
+        "run3": 34.243
+      },
+      "p95_ms_per_run": {
+        "run1": 85.794,
+        "run2": 68.149,
+        "run3": 43.315
+      },
+      "best_median_ms": 34.243,
+      "best_run": "run3"
+    },
+    "heavy_1080p_d32/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 63.763,
+        "run2": 38.778,
+        "run3": 22.71
+      },
+      "p95_ms_per_run": {
+        "run1": 80.157,
+        "run2": 44.624,
+        "run3": 34.382
+      },
+      "best_median_ms": 22.71,
+      "best_run": "run3"
+    },
+    "heavy_1080p_d32/rust_core": {
+      "median_ms_per_run": {
+        "run1": 54.141,
+        "run2": 60.228,
+        "run3": 48.957
+      },
+      "p95_ms_per_run": {
+        "run1": 69.602,
+        "run2": 79.678,
+        "run3": 59.092
+      },
+      "best_median_ms": 48.957,
+      "best_run": "run3"
+    },
+    "heavy_1080p_d8/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 62.934,
+        "run2": 74.136,
+        "run3": 31.302
+      },
+      "p95_ms_per_run": {
+        "run1": 71.911,
+        "run2": 89.424,
+        "run3": 48.352
+      },
+      "best_median_ms": 31.302,
+      "best_run": "run3"
+    },
+    "heavy_1080p_d8/rust_core": {
+      "median_ms_per_run": {
+        "run1": 83.386,
+        "run2": 60.787,
+        "run3": 57.038
+      },
+      "p95_ms_per_run": {
+        "run1": 94.973,
+        "run2": 70.685,
+        "run3": 61.14
+      },
+      "best_median_ms": 57.038,
+      "best_run": "run3"
+    },
+    "heavy_2160p_d16/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 301.029,
+        "run2": 224.011,
+        "run3": 206.199
+      },
+      "p95_ms_per_run": {
+        "run1": 344.507,
+        "run2": 250.719,
+        "run3": 272.949
+      },
+      "best_median_ms": 206.199,
+      "best_run": "run3"
+    },
+    "heavy_2160p_d16/rust_core": {
+      "median_ms_per_run": {
+        "run1": 399.447,
+        "run2": 250.587,
+        "run3": 244.792
+      },
+      "p95_ms_per_run": {
+        "run1": 446.602,
+        "run2": 341.191,
+        "run3": 281.788
+      },
+      "best_median_ms": 244.792,
+      "best_run": "run3"
+    },
+    "heavy_2160p_d32/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 226.098,
+        "run2": 86.513,
+        "run3": 152.235
+      },
+      "p95_ms_per_run": {
+        "run1": 281.03,
+        "run2": 89.744,
+        "run3": 210.216
+      },
+      "best_median_ms": 86.513,
+      "best_run": "run2"
+    },
+    "heavy_2160p_d32/rust_core": {
+      "median_ms_per_run": {
+        "run1": 300.871,
+        "run2": 95.496,
+        "run3": 174.187
+      },
+      "p95_ms_per_run": {
+        "run1": 435.382,
+        "run2": 116.346,
+        "run3": 199.749
+      },
+      "best_median_ms": 95.496,
+      "best_run": "run2"
+    },
+    "heavy_2160p_d8/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 250.918,
+        "run2": 193.044,
+        "run3": 208.499
+      },
+      "p95_ms_per_run": {
+        "run1": 300.925,
+        "run2": 264.001,
+        "run3": 252.011
+      },
+      "best_median_ms": 193.044,
+      "best_run": "run2"
+    },
+    "heavy_2160p_d8/rust_core": {
+      "median_ms_per_run": {
+        "run1": 303.48,
+        "run2": 282.322,
+        "run3": 258.901
+      },
+      "p95_ms_per_run": {
+        "run1": 356.618,
+        "run2": 346.314,
+        "run3": 332.547
+      },
+      "best_median_ms": 258.901,
+      "best_run": "run3"
+    },
+    "light_1080p_d8/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 13.002,
+        "run2": 4.541,
+        "run3": 9.064
+      },
+      "p95_ms_per_run": {
+        "run1": 14.196,
+        "run2": 8.145,
+        "run3": 13.958
+      },
+      "best_median_ms": 4.541,
+      "best_run": "run2"
+    },
+    "light_1080p_d8/rust_core": {
+      "median_ms_per_run": {
+        "run1": 16.196,
+        "run2": 7.011,
+        "run3": 20.146
+      },
+      "p95_ms_per_run": {
+        "run1": 19.715,
+        "run2": 12.477,
+        "run3": 23.807
+      },
+      "best_median_ms": 7.011,
+      "best_run": "run2"
+    },
+    "light_2160p_d8/ref_ffi": {
+      "median_ms_per_run": {
+        "run1": 92.247,
+        "run2": 51.616,
+        "run3": 126.563
+      },
+      "p95_ms_per_run": {
+        "run1": 117.901,
+        "run2": 54.434,
+        "run3": 147.427
+      },
+      "best_median_ms": 51.616,
+      "best_run": "run2"
+    },
+    "light_2160p_d8/rust_core": {
+      "median_ms_per_run": {
+        "run1": 100.704,
+        "run2": 73.692,
+        "run3": 154.79
+      },
+      "p95_ms_per_run": {
+        "run1": 128.954,
+        "run2": 77.808,
+        "run3": 170.731
+      },
+      "best_median_ms": 73.692,
+      "best_run": "run2"
+    }
+  },
+  "best_of_3_comparison_ms": {
+    "heavy_1080p_d16": {
+      "ref_ffi": 49.71,
+      "rust_core": 34.243
+    },
+    "heavy_1080p_d32": {
+      "ref_ffi": 22.71,
+      "rust_core": 48.957
+    },
+    "heavy_1080p_d8": {
+      "ref_ffi": 31.302,
+      "rust_core": 57.038
+    },
+    "heavy_2160p_d16": {
+      "ref_ffi": 206.199,
+      "rust_core": 244.792
+    },
+    "heavy_2160p_d32": {
+      "ref_ffi": 86.513,
+      "rust_core": 95.496
+    },
+    "heavy_2160p_d8": {
+      "ref_ffi": 193.044,
+      "rust_core": 258.901
+    },
+    "light_1080p_d8": {
+      "ref_ffi": 4.541,
+      "rust_core": 7.011
+    },
+    "light_2160p_d8": {
+      "ref_ffi": 51.616,
+      "rust_core": 73.692
+    }
+  }
+}

@@ -121,14 +121,19 @@ fn transparent<T: Ch>() -> Px<T> {
     [T::ZERO, T::ZERO, T::ZERO, T::ZERO]
 }
 
+/// Pixel staging area: one bounds check per pixel instead of per channel.
+/// `T::SIZE` is a monomorphization constant, so the channel slices below use
+/// constant ranges and compile to plain loads/stores.
 #[inline]
 fn load_at<T: Ch>(data: &[u8], off: usize) -> Px<T> {
-    let p = &data[off..off + 4 * T::SIZE];
+    let mut tmp = [0u8; 16];
+    let src = &data[off..off + 4 * T::SIZE];
+    tmp[..4 * T::SIZE].copy_from_slice(src);
     [
-        T::read(p),
-        T::read(&p[T::SIZE..]),
-        T::read(&p[2 * T::SIZE..]),
-        T::read(&p[3 * T::SIZE..]),
+        T::read(&tmp[0..T::SIZE]),
+        T::read(&tmp[T::SIZE..2 * T::SIZE]),
+        T::read(&tmp[2 * T::SIZE..3 * T::SIZE]),
+        T::read(&tmp[3 * T::SIZE..4 * T::SIZE]),
     ]
 }
 
@@ -139,11 +144,13 @@ fn row_offset<T: Ch>(stride: usize, x: i32, y: i32) -> usize {
 
 #[inline]
 fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
-    let base = x * 4 * T::SIZE;
-    let p = &mut row[base..base + 4 * T::SIZE];
+    let mut tmp = [0u8; 16];
     for (i, ch) in px.into_iter().enumerate() {
-        ch.write(&mut p[i * T::SIZE..(i + 1) * T::SIZE]);
+        ch.write(&mut tmp[i * T::SIZE..(i + 1) * T::SIZE]);
     }
+    let base = x * 4 * T::SIZE;
+    let dst = &mut row[base..base + 4 * T::SIZE];
+    dst.copy_from_slice(&tmp[..4 * T::SIZE]);
 }
 
 // ---------------------------------------------------------------------------

@@ -405,8 +405,6 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "render-core"
 version = "0.1.0"
 dependencies = [
- "cc",
- "criterion",
  "serde_json",
 ]
 
@@ -487,6 +485,16 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "stretch-bench"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "criterion",
+ "render-core",
+ "stretch-bench",
+]
 
 [[package]]
 name = "syn"
