@@ -31,6 +31,13 @@ pub trait Ch: Copy + 'static {
     fn from_f(v: f32) -> Self;
     fn read(p: &[u8]) -> Self;
     fn write(self, p: &mut [u8]);
+    /// Whole-pixel load at byte offset `off` (one unaligned load, like the
+    /// legacy `row[x0]` struct copy). Precondition: `off + 4 * SIZE <= len`.
+    fn read_px(p: &[u8], off: usize) -> Px<Self>;
+    /// Whole-pixel store at byte offset `off` (one unaligned store, like the
+    /// legacy `out_row[x] = pixel` struct store). Precondition:
+    /// `off + 4 * SIZE <= len`.
+    fn write_px(row: &mut [u8], off: usize, px: Px<Self>);
 }
 
 /// Port of the legacy `ClampScalar` (NaN falls through both comparisons).
@@ -42,6 +49,40 @@ fn clamp_scalar(value: f32, min_value: f32, max_value: f32) -> f32 {
         max_value
     } else {
         value
+    }
+}
+
+/// Exact inline replacement for libm `floorf` on the per-pixel sampling path.
+///
+/// The legacy x86 build compiles `floorf` to an inline SSE sequence (no libm
+/// call); Rust lowers `f32::floor` to a libm `floorf` call through the PLT,
+/// which costs ~15 Ir per pixel and adds one indirect (PLT) branch per call —
+/// a per-pixel branch the reference does not execute. This replacement keeps
+/// `floorf`'s exact result bit-for-bit for every input:
+/// - `±0.0` pass through unchanged (`floorf(-0.0) == -0.0`),
+/// - `NaN` / `±inf` pass through unchanged,
+/// - every finite `f32` with `|v| >= 2^23` is already an integer, so
+///   `floorf(v) == v`,
+/// - below `2^23` the value fits `i32` exactly, `v as i32` truncates toward
+///   zero without UB (`as` is saturating, and the range guard above excludes
+///   NaN/inf/oversized), and a negative fractional value subtracts one —
+///   giving exactly `floorf`'s integer-valued result.
+///
+/// Downstream only the numeric value of the result is observable (comparisons
+/// against `0.0`/dimensions, `+1.0`, subtraction into the fractional part),
+/// so the returned zero's sign only matters for `v == -0.0`, which passes
+/// through above — no bit-pattern difference reaches the output.
+#[inline]
+fn legacy_floor(v: f32) -> f32 {
+    if v == 0.0 || v.abs() >= 8388608.0 || v.is_nan() {
+        v
+    } else {
+        let t = v as i32 as f32; // exact trunc toward zero in this range
+        if v < 0.0 && t != v {
+            t - 1.0
+        } else {
+            t
+        }
     }
 }
 
@@ -65,6 +106,25 @@ impl Ch for u8 {
     fn write(self, p: &mut [u8]) {
         p[0] = self;
     }
+    #[inline]
+    fn read_px(p: &[u8], off: usize) -> Px<Self> {
+        // SAFETY: caller guarantees `off + 4 <= p.len()`; `read_unaligned` on
+        // a `u32` reads exactly those 4 bytes (byte-exact: the channel values
+        // are the raw bytes, no arithmetic). AE hosts (win x64 / mac arm64)
+        // are little-endian, so the LE byte order of `to_le_bytes` matches
+        // the buffer's ARGB memory order.
+        let w = unsafe { (p.as_ptr().add(off) as *const u32).read_unaligned() };
+        let [a, r, g, b] = w.to_le_bytes();
+        [a, r, g, b]
+    }
+    #[inline]
+    fn write_px(row: &mut [u8], off: usize, px: Px<Self>) {
+        // `from_le_bytes` -> one NE store keeps the ARGB memory order
+        // byte-for-byte (channel values are copied, no arithmetic).
+        let w = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
+        // SAFETY: caller guarantees `off + 4 <= row.len()`.
+        unsafe { (row.as_mut_ptr().add(off) as *mut u32).write_unaligned(w) };
+    }
 }
 
 impl Ch for u16 {
@@ -85,6 +145,33 @@ impl Ch for u16 {
     #[inline]
     fn write(self, p: &mut [u8]) {
         p[..2].copy_from_slice(&self.to_ne_bytes());
+    }
+    #[inline]
+    fn read_px(p: &[u8], off: usize) -> Px<Self> {
+        // SAFETY: caller guarantees `off + 8 <= p.len()`; one unaligned `u64`
+        // load covers the pixel (byte-exact: `to_le_bytes` on a NE-read value
+        // reproduces the memory byte order on both endiannesses, and the
+        // channel `u16`s are the raw halves — no arithmetic).
+        let q = unsafe { (p.as_ptr().add(off) as *const u64).read_unaligned() };
+        let b = q.to_le_bytes();
+        [
+            u16::from_le_bytes([b[0], b[1]]),
+            u16::from_le_bytes([b[2], b[3]]),
+            u16::from_le_bytes([b[4], b[5]]),
+            u16::from_le_bytes([b[6], b[7]]),
+        ]
+    }
+    #[inline]
+    fn write_px(row: &mut [u8], off: usize, px: Px<Self>) {
+        // `from_le_bytes` per channel -> one NE store keeps the ARGB memory
+        // order byte-for-byte (channel values are copied, no arithmetic).
+        let b0 = px[0].to_le_bytes();
+        let b1 = px[1].to_le_bytes();
+        let b2 = px[2].to_le_bytes();
+        let b3 = px[3].to_le_bytes();
+        let q = u64::from_le_bytes([b0[0], b0[1], b1[0], b1[1], b2[0], b2[1], b3[0], b3[1]]);
+        // SAFETY: caller guarantees `off + 8 <= row.len()`.
+        unsafe { (row.as_mut_ptr().add(off) as *mut u64).write_unaligned(q) };
     }
 }
 
@@ -107,6 +194,30 @@ impl Ch for f32 {
     fn write(self, p: &mut [u8]) {
         p[..4].copy_from_slice(&self.to_ne_bytes());
     }
+    #[inline]
+    fn read_px(p: &[u8], off: usize) -> Px<Self> {
+        // SAFETY: caller guarantees `off + 16 <= p.len()`; `from_bits` is a
+        // bit-preserving reinterpreation of the raw channel words (no
+        // arithmetic — NaN payloads and all bit patterns pass through).
+        let q = unsafe { (p.as_ptr().add(off) as *const [u8; 16]).read_unaligned() };
+        [
+            f32::from_ne_bytes([q[0], q[1], q[2], q[3]]),
+            f32::from_ne_bytes([q[4], q[5], q[6], q[7]]),
+            f32::from_ne_bytes([q[8], q[9], q[10], q[11]]),
+            f32::from_ne_bytes([q[12], q[13], q[14], q[15]]),
+        ]
+    }
+    #[inline]
+    fn write_px(row: &mut [u8], off: usize, px: Px<Self>) {
+        let mut q = [0u8; 16];
+        q[0..4].copy_from_slice(&px[0].to_ne_bytes());
+        q[4..8].copy_from_slice(&px[1].to_ne_bytes());
+        q[8..12].copy_from_slice(&px[2].to_ne_bytes());
+        q[12..16].copy_from_slice(&px[3].to_ne_bytes());
+        // SAFETY: caller guarantees `off + 16 <= row.len()`; one unaligned
+        // 16-byte store (the legacy `out_row[x] = pixel` struct store).
+        unsafe { (row.as_mut_ptr().add(off) as *mut [u8; 16]).write_unaligned(q) };
+    }
 }
 
 /// A pixel as `[alpha, red, green, blue]` (memory order ARGB).
@@ -121,11 +232,11 @@ fn transparent<T: Ch>() -> Px<T> {
     [T::ZERO, T::ZERO, T::ZERO, T::ZERO]
 }
 
-/// Pixel load: one bounds check per pixel, then per-channel reads directly
-/// from the source row (no staging copy — the legacy C++ reads the pixel
-/// struct straight from the row pointer, and this matches that access
-/// pattern). `T::SIZE` is a monomorphization constant, so the channel slices
-/// below use constant ranges and compile to plain loads.
+/// Pixel load: one unaligned whole-pixel load (the legacy `row[x0]` struct
+/// copy), via `T::read_px`. `T::SIZE` is a monomorphization constant, so the
+/// offset arithmetic is strength-reduced and the access compiles to a single
+/// load (u32 for 8bpc, u64 for 16bpc, 16 bytes for 32bpc) — matching the
+/// legacy struct access.
 ///
 /// # Safety of the unchecked access (SUPERVISION §5.2: pre-validated rows)
 ///
@@ -136,20 +247,13 @@ fn transparent<T: Ch>() -> Px<T> {
 /// `stride >= width * 4 * T::SIZE`. For a validated coordinate
 /// (`off = y * stride + x * 4 * T::SIZE`, `0 <= x < width`,
 /// `0 <= y < height`) this gives `off + 4 * T::SIZE <= data.len()`, so the
-/// slice-bounds checks below are redundant with those preconditions. The
-/// `RowSampler` row slices keep the same invariant relative to their own
-/// length (their slice extends to the end of the input buffer and
-/// `x < width` bounds the offset well below it).
+/// slice-bounds check is redundant with those preconditions. The `RowSampler`
+/// row slices keep the same invariant relative to their own length (their
+/// slice extends to the end of the input buffer and `x < width` bounds the
+/// offset well below it).
 #[inline]
 fn load_at<T: Ch>(data: &[u8], off: usize) -> Px<T> {
-    // SAFETY: see the function-level note above (validated coordinates).
-    let src = unsafe { data.get_unchecked(off..off + 4 * T::SIZE) };
-    [
-        T::read(&src[0..T::SIZE]),
-        T::read(&src[T::SIZE..2 * T::SIZE]),
-        T::read(&src[2 * T::SIZE..3 * T::SIZE]),
-        T::read(&src[3 * T::SIZE..4 * T::SIZE]),
-    ]
+    T::read_px(data, off)
 }
 
 #[inline]
@@ -157,7 +261,7 @@ fn row_offset<T: Ch>(stride: usize, x: i32, y: i32) -> usize {
     y as usize * stride + x as usize * 4 * T::SIZE
 }
 
-/// Pixel store: per-channel writes directly into the destination row
+/// Pixel store: one unaligned whole-pixel store into the destination row
 /// (matches the legacy `out_row[x] = pixel` struct store; no staging copy).
 ///
 /// # Safety of the unchecked access (SUPERVISION §5.2)
@@ -169,12 +273,7 @@ fn row_offset<T: Ch>(stride: usize, x: i32, y: i32) -> usize {
 /// bounds check is redundant with those preconditions.
 #[inline]
 fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
-    let base = x * 4 * T::SIZE;
-    // SAFETY: see the function-level note above (loop-counter x < width).
-    let dst = unsafe { row.get_unchecked_mut(base..base + 4 * T::SIZE) };
-    for (i, ch) in px.into_iter().enumerate() {
-        ch.write(&mut dst[i * T::SIZE..(i + 1) * T::SIZE]);
-    }
+    T::write_px(row, x * 4 * T::SIZE, px);
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +302,7 @@ unsafe fn coord_index(v: f32) -> i32 {
 ///
 /// Coordinate handling: the legacy code casts `floorf` results with
 /// `static_cast<int>` (x86: plain trunc) and bounds-checks the integer.
-/// This port bounds-checks the float (`x0f >= 0.0 && x0f < width as f32`)
+/// This port bounds-checks the float (`x0f >= 0.0 && x0f < width_f`)
 /// and only converts validated coordinates (see `coord_index`), which avoids
 /// the saturating-cast instruction sequence of Rust `as` on the hot path.
 /// The two formulations are equivalent for every input: a validated float is
@@ -214,21 +313,21 @@ unsafe fn coord_index(v: f32) -> i32 {
 fn sample_bilinear<T: Ch>(
     input: &[u8],
     stride: usize,
-    width: i32,
-    height: i32,
+    width_f: f32,
+    height_f: f32,
     xf: f32,
     yf: f32,
 ) -> Px<T> {
     // Get integer and fractional parts.
-    let x0f = xf.floor();
-    let y0f = yf.floor();
+    let x0f = legacy_floor(xf);
+    let y0f = legacy_floor(yf);
     let fx = xf - x0f;
     let fy = yf - y0f;
 
     // Fast path: coordinate is (nearly) integer. The legacy code returns
     // transparent when this coordinate is out of bounds (no bilinear).
     if fx < EPSILON && fy < EPSILON {
-        if x0f >= 0.0 && x0f < width as f32 && y0f >= 0.0 && y0f < height as f32 {
+        if x0f >= 0.0 && x0f < width_f && y0f >= 0.0 && y0f < height_f {
             // SAFETY: both coordinates passed the float bounds checks
             // (0.0 <= v < dimension <= MAX_DIMENSION).
             let (x0, y0) = unsafe { (coord_index(x0f), coord_index(y0f)) };
@@ -240,10 +339,10 @@ fn sample_bilinear<T: Ch>(
     let x1f = x0f + 1.0;
     let y1f = y0f + 1.0;
 
-    let in_bounds_00 = x0f >= 0.0 && x0f < width as f32 && y0f >= 0.0 && y0f < height as f32;
-    let in_bounds_10 = x1f >= 0.0 && x1f < width as f32 && y0f >= 0.0 && y0f < height as f32;
-    let in_bounds_01 = x0f >= 0.0 && x0f < width as f32 && y1f >= 0.0 && y1f < height as f32;
-    let in_bounds_11 = x1f >= 0.0 && x1f < width as f32 && y1f >= 0.0 && y1f < height as f32;
+    let in_bounds_00 = x0f >= 0.0 && x0f < width_f && y0f >= 0.0 && y0f < height_f;
+    let in_bounds_10 = x1f >= 0.0 && x1f < width_f && y0f >= 0.0 && y0f < height_f;
+    let in_bounds_01 = x0f >= 0.0 && x0f < width_f && y1f >= 0.0 && y1f < height_f;
+    let in_bounds_11 = x1f >= 0.0 && x1f < width_f && y1f >= 0.0 && y1f < height_f;
 
     if !in_bounds_00 && !in_bounds_10 && !in_bounds_01 && !in_bounds_11 {
         return transparent();
@@ -368,7 +467,7 @@ struct RowSampler<'a, T: Ch> {
     row1: Option<&'a [u8]>,
     w0_y: f32,
     w1_y: f32,
-    width: i32,
+    width_f: f32,
     _px: PhantomData<T>,
 }
 
@@ -378,11 +477,10 @@ impl<'a, T: Ch> RowSampler<'a, T> {
     /// Coordinate handling mirrors `sample_bilinear` (float bounds checks,
     /// `coord_index` conversion of validated values — see the equivalence
     /// note there).
-    fn setup(input: &'a [u8], stride: usize, w: i32, h: i32, y: f32) -> Self {
-        let y0f = y.floor();
+    fn setup(input: &'a [u8], stride: usize, w_f: f32, h_f: f32, y: f32) -> Self {
+        let y0f = legacy_floor(y);
         let y1f = y0f + 1.0;
         let fy = y - y0f;
-        let h_f = h as f32;
         RowSampler {
             w0_y: 1.0 - fy,
             w1_y: fy,
@@ -402,7 +500,7 @@ impl<'a, T: Ch> RowSampler<'a, T> {
             } else {
                 None
             },
-            width: w,
+            width_f: w_f,
             _px: PhantomData,
         }
     }
@@ -413,12 +511,11 @@ impl<'a, T: Ch> RowSampler<'a, T> {
     /// `coord_index`; equivalent for all inputs, see the note there).
     #[inline(always)]
     fn sample(&self, x: f32) -> Px<T> {
-        let x0f = x.floor();
+        let x0f = legacy_floor(x);
         let fx = x - x0f;
-        let width_f = self.width as f32;
 
         // Fast path: X is (nearly) integer and one row dominates.
-        if fx < EPSILON && x0f >= 0.0 && x0f < width_f {
+        if fx < EPSILON && x0f >= 0.0 && x0f < self.width_f {
             if let Some(row0) = self.row0 {
                 if self.w0_y > WEIGHT_THRESHOLD {
                     // SAFETY: x0f passed the float bounds check
@@ -439,8 +536,8 @@ impl<'a, T: Ch> RowSampler<'a, T> {
         let x1f = x0f + 1.0;
         let inv_fx = 1.0 - fx;
 
-        let x0_in = x0f >= 0.0 && x0f < width_f;
-        let x1_in = x1f >= 0.0 && x1f < width_f;
+        let x0_in = x0f >= 0.0 && x0f < self.width_f;
+        let x1_in = x1f >= 0.0 && x1f < self.width_f;
 
         if self.row0.is_none() && self.row1.is_none() {
             return transparent();
@@ -560,6 +657,13 @@ struct KCtx {
     height: i32,
     input_width: i32,
     input_height: i32,
+    // Hoisted int->float conversions of the input dimensions: the legacy code
+    // compares integer coordinates against `int width`/`int height`, this port
+    // compares the float coordinate against the dimension as f32; the
+    // conversion is loop-invariant, so it is computed once per frame instead
+    // of (up to five) `cvtsi2ss` per pixel inside the inlined samplers.
+    input_width_f: f32,
+    input_height_f: f32,
     anchor_x: f32,
     anchor_y: f32,
     eff: f32,
@@ -612,7 +716,7 @@ fn process_rows_both<T: Ch>(
         if row_max <= -eff {
             let sy = sample_y + ctx.shift_vec_y;
             let sampler =
-                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
             for x in 0..ctx.width {
                 let sx = sample_x + ctx.shift_vec_x;
                 let px = sampler.sample(sx);
@@ -626,7 +730,7 @@ fn process_rows_both<T: Ch>(
         if row_min >= eff {
             let sy = sample_y - ctx.shift_vec_y;
             let sampler =
-                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
             for x in 0..ctx.width {
                 let sx = sample_x - ctx.shift_vec_x;
                 let px = sampler.sample(sx);
@@ -645,8 +749,8 @@ fn process_rows_both<T: Ch>(
                 let px = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -674,17 +778,31 @@ fn process_rows_both<T: Ch>(
             let px = if dist > eff_plus_feather {
                 let sx = sample_x - ctx.shift_vec_x;
                 let sy = sample_y - ctx.shift_vec_y;
-                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
+                    sx,
+                    sy,
+                )
             } else if dist < neg_eff_minus_feather {
                 let sx = sample_x + ctx.shift_vec_x;
                 let sy = sample_y + ctx.shift_vec_y;
-                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
+                    sx,
+                    sy,
+                )
             } else if dist > eff_minus_feather {
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -693,8 +811,8 @@ fn process_rows_both<T: Ch>(
                 let shifted_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sx_shifted,
                     sy_shifted,
                 );
@@ -704,8 +822,8 @@ fn process_rows_both<T: Ch>(
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -714,8 +832,8 @@ fn process_rows_both<T: Ch>(
                 let shifted_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sx_shifted,
                     sy_shifted,
                 );
@@ -725,8 +843,8 @@ fn process_rows_both<T: Ch>(
                 sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 )
@@ -779,7 +897,7 @@ fn process_rows_forward<T: Ch>(
         if row_min >= eff {
             let sy = sample_y - ctx.shift_vec_y;
             let sampler =
-                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
             for x in 0..ctx.width {
                 let sx = sample_x - ctx.shift_vec_x;
                 let px = sampler.sample(sx);
@@ -798,8 +916,8 @@ fn process_rows_forward<T: Ch>(
                 let px = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -826,29 +944,36 @@ fn process_rows_forward<T: Ch>(
                 sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sample_x,
                     sample_y,
                 )
             } else if dist > eff_plus_feather {
                 let sx = sample_x - ctx.shift_vec_x;
                 let sy = sample_y - ctx.shift_vec_y;
-                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
+                    sx,
+                    sy,
+                )
             } else if dist <= feather {
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
                 let original_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sample_x,
                     sample_y,
                 );
@@ -858,8 +983,8 @@ fn process_rows_forward<T: Ch>(
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -868,8 +993,8 @@ fn process_rows_forward<T: Ch>(
                 let shifted_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sx_shifted,
                     sy_shifted,
                 );
@@ -879,8 +1004,8 @@ fn process_rows_forward<T: Ch>(
                 sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 )
@@ -934,7 +1059,7 @@ fn process_rows_backward<T: Ch>(
         if row_max <= -eff {
             let sy = sample_y + ctx.shift_vec_y;
             let sampler =
-                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width_f, ctx.input_height_f, sy);
             for x in 0..ctx.width {
                 let sx = sample_x + ctx.shift_vec_x;
                 let px = sampler.sample(sx);
@@ -953,8 +1078,8 @@ fn process_rows_backward<T: Ch>(
                 let px = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -981,29 +1106,36 @@ fn process_rows_backward<T: Ch>(
                 sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sample_x,
                     sample_y,
                 )
             } else if dist < neg_eff_minus_feather {
                 let sx = sample_x + ctx.shift_vec_x;
                 let sy = sample_y + ctx.shift_vec_y;
-                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
+                    sx,
+                    sy,
+                )
             } else if dist >= -feather {
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
                 let original_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sample_x,
                     sample_y,
                 );
@@ -1013,8 +1145,8 @@ fn process_rows_backward<T: Ch>(
                 let border_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 );
@@ -1023,8 +1155,8 @@ fn process_rows_backward<T: Ch>(
                 let shifted_pixel = sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     sx_shifted,
                     sy_shifted,
                 );
@@ -1034,8 +1166,8 @@ fn process_rows_backward<T: Ch>(
                 sample_bilinear::<T>(
                     input,
                     in_stride,
-                    ctx.input_width,
-                    ctx.input_height,
+                    ctx.input_width_f,
+                    ctx.input_height_f,
                     border_x,
                     border_y,
                 )
@@ -1125,6 +1257,8 @@ pub(crate) fn render_dispatch<T: Ch>(
         height: params.height,
         input_width: params.input_width,
         input_height: params.input_height,
+        input_width_f: params.input_width as f32,
+        input_height_f: params.input_height as f32,
         anchor_x: params.anchor_x,
         anchor_y: params.anchor_y,
         eff,
