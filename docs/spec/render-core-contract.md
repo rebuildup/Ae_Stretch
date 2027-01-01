@@ -13,16 +13,20 @@
 | match name | `361do Stretch` | 同上 |
 | カテゴリ | `361do_plugins` | 同上 |
 | entry point | `EffectMain` | 同上 |
-| code version | 1.2.0 | `Stretch.h` MAJOR/MINOR/BUG |
-| AE_Effect_Version | 589824 = PF_VERSION(1,2,0,DEVELOP,0) | `StretchPiPL.r` |
+| code version | 1.3.0（release-1-3-0 でbump。移行前基準は 1.2.0） | `Stretch.h` MAJOR/MINOR/BUG |
+| AE_Effect_Version | 622593 = PF_VERSION(1,3,0,DEVELOP,1) = 0x00098001（bump前基準: 589824 = PF_VERSION(1,2,0,DEVELOP,0)） | `StretchPiPL.r` |
 | PiPL version | 2.0 | 同上 |
 | out_flags | 0x02000600（DEEP_COLOR_AWARE \| PIX_INDEPENDENT \| I_EXPAND_BUFFER） | PiPL / GlobalSetup 実出力 |
 | out_flags2 | 0x08000080（SUPPORTS_THREADED_RENDERING \| REVEALS_ZERO_ALPHA） | 同上 |
 | support URL | `https://github.com/rebuildup/Ae_Stretch` | 同上 |
 
 GlobalSetup の実行時値は ref harness の manifest `contract` が PiPL リテラルと
-一致することで相互検証される（out_flags=33555968, out_flags2=134217856,
-my_version=589824）。
+一致することで相互検証される（out_flags=33555968, out_flags2=134217856）。
+`my_version` は baseline 41813e7 の legacy snapshot（ref/legacy/、改変禁止）が出力する
+bump前の 589824 のまま固定される（version bumpは release PR のみで行い、legacy
+snapshot は改変しないため）。旧行の相互検証文（my_version=589824 と PiPL
+リテラルの一致）は 1.3.0 bumpをもって過去の記録となり、以後は my_version
+比較の対象外とする。
 
 ## 2. パラメータ（ParamsSetup / 旧AEP互換）
 

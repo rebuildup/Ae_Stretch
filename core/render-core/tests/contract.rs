@@ -28,10 +28,13 @@ fn plugin_registration_contract() {
     assert_eq!(p["category"], "361do_plugins");
     assert_eq!(p["entry_point"], "EffectMain");
     assert_eq!(p["support_url"], "https://github.com/rebuildup/Ae_Stretch");
-    // Code version 1.2.0 (Stretch.h MAJOR/MINOR/BUG_VERSION).
-    assert_eq!(p["code_version"], serde_json::json!([1, 2, 0]));
-    // PiPL literals (StretchPiPL.r): AE_Effect_Version 589824, PiPL 2.0.
-    assert_eq!(p["pipl_effect_version_literal"], 589824);
+    // Code version 1.3.0 (Stretch.h MAJOR/MINOR/BUG_VERSION; bumped on
+    // release-1-3-0 in the release PR — the baseline values were [1, 2, 0]).
+    assert_eq!(p["code_version"], serde_json::json!([1, 3, 0]));
+    // PiPL literals (StretchPiPL.r): AE_Effect_Version 622593, PiPL 2.0.
+    // 622593 = 0x00098001 = PF_VERSION(1, 3, 0, PF_Stage_DEVELOP, 1); the
+    // pre-bump baseline literal was 589824 = PF_VERSION(1, 2, 0, DEVELOP, 0).
+    assert_eq!(p["pipl_effect_version_literal"], 622593);
     assert_eq!(p["pipl_version"], serde_json::json!([2, 0]));
     // GlobalSetup out flags (must stay identical to the PiPL literals).
     assert_eq!(p["out_flags"], 33555968); // 0x02000600
@@ -46,6 +49,9 @@ fn plugin_registration_contract() {
     assert_eq!(manifest["contract"]["num_params"], 5);
     assert_eq!(manifest["contract"]["out_flags"], p["out_flags"]);
     assert_eq!(manifest["contract"]["out_flags2"], p["out_flags2"]);
+    // my_version comes from the frozen legacy ref harness (ref/legacy/, a
+    // verbatim snapshot at baseline 41813e7), which still emits the pre-bump
+    // 1.2.0 literal 589824. It is a historical record, not the release value.
     assert_eq!(manifest["contract"]["my_version"], 589824);
 }
 

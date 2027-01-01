@@ -9,7 +9,7 @@
 ## 正本とリリース状態
 
 - 正本は GitHub（Issues / PRs / 実CI）。released state = 既定ブランチ `main`。
-- active release branch: `release-1-3-0`（CHANGELOG 1.2.0・PiPL version 1.2.0 の次の minor。根拠: `docs/adr/0001-aude-skills-adoption.md` §release branch）。
+- active release branch: `release-1-3-0`（本ブランチ上で CHANGELOG/PiPL/`Stretch.h` を 1.3.0 に bump済み。branch命名の根拠: `docs/adr/0001-aude-skills-adoption.md` §release branch）。
 - ticket branch は Issue 番号のみ（`1`, `4`, `6`）。ticket PR の向き先は `release-1-3-0`。
 - 既定ブランチへの昇格・タグ・公開は user 承認待ち（禁止）。
 

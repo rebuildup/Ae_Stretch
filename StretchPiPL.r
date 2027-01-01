@@ -46,10 +46,11 @@ resource 'PiPL' (16000) {
 	},
 	
 	AE_Effect_Version {
-		/* PF_VERSION(1, 2, 0, PF_Stage_DEVELOP, 0).
-		   The previous literal 66048 encoded 0.2.0.1, so After Effects
-		   reported "code version 1.2, PiPL version 0.2" (error 90000). */
-		589824
+		/* PF_VERSION(1, 3, 0, PF_Stage_DEVELOP, 1) = 0x00098001.
+		   Encoding per potistudio/aexlo crates/aexlo/src/pipl.rs EffectVersion::bits
+		   (major<<19 | minor<<15 | bugfix<<11 | stage<<9 | build, Develop=0).
+		   The previous literal 589824 encoded 1.2.0 develop build 0. */
+		622593
 	},
 	
 	AE_Effect_Info_Flags {
