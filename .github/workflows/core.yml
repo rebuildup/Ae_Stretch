@@ -105,19 +105,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust (stable)
         run: rustup default stable
-      - name: Install g++
-        run: sudo apt-get update && sudo apt-get install -y g++
-      - name: Run criterion benches (3 sequential runs)
+      - name: Install g++ and GNU time
+        run: sudo apt-get update && sudo apt-get install -y g++ time
+      # Peak RSS is recorded via /usr/bin/time -v (ADR-0005 補足). Note the
+      # granularity: criterion runs both implementations inside one process,
+      # so peak_memory.log is process-level, not per-implementation.
+      - name: Run criterion benches (3 sequential runs, peak RSS recorded)
         run: |
           cd core
+          : > ../peak_memory.log
           for i in 1 2 3; do
-            cargo bench --bench kernel 2>&1 | tee ../bench_run_$i.log
+            /usr/bin/time -v cargo bench --bench kernel 2>&1 | tee ../bench_run_$i.log
+            grep -E "Maximum resident set size|Elapsed \(wall clock\)" ../bench_run_$i.log \
+              | sed "s/^/run $i: /" >> ../peak_memory.log || echo "run $i: time -v output missing" >> ../peak_memory.log
           done
       - name: Upload bench logs
         uses: actions/upload-artifact@v4
         with:
           name: bench-logs
-          path: bench_run_*.log
+          path: |
+            bench_run_*.log
+            peak_memory.log
 
   # The aexlo old-vs-new comparison (SDK secret dependent) stays in
   # verify.yml and is NOT_RUN until the AE_SDK_DOWNLOAD_TOKEN is refreshed.

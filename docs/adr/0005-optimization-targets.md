@@ -39,12 +39,15 @@ criterion 0.5（sample_size=20 / warmup 1s / measurement 4s）、3連続実行�
 - 悪化是正として、カーネルのホットパス（画素読み書きの staging 化による
   境界チェック削減、アルゴリズム不変・golden byte-exact 維持）を1回実施済み。
 
-## 最終条件（横断裁定 2027-01-01）
+## 最終条件（横断裁定 2027-01-01、更新 2027-01-01）
 
-主要負荷の改善証明は `.github/workflows/verify.yml` の **bench job**
-（workflow_dispatch、専有 runner・ubuntu）での再計測を最終条件とする。
-手順: ジョブ実行 → `bench_run_*.log`（3連続実行）を確認 → 中央値比較を
-`verify/bench/results-<date>.json` に追記し本 ADR を更新する。
+主要負荷の改善証明は **`.github/workflows/core.yml` の `bench` job**
+（`if: github.event_name == 'workflow_dispatch'` gate付き、push/PRではskip）
+での再計測を最終条件とする。横断裁定の実証により `verify.yml` は default branch
+未登録のため merge 前 dispatch 不可（bench job は core.yml に置く運用）。
+手順: core.yml を `ref=<branch>` で dispatch → `bench_run_*.log`（3連続実行）と
+`peak_memory.log`（`/usr/bin/time -v` の Maximum resident set size・wall clock）
+を確認 → 中央値比較を `verify/bench/results-<date>.json` に追記し本 ADR を更新する。
 判定が 10% 未満なら「改善未証明」のまま記録する（最適化完了とはしない）。
 
 ## 補足
@@ -53,4 +56,7 @@ criterion 0.5（sample_size=20 / warmup 1s / measurement 4s）、3連続実行�
   （本環境では NOT_RUN）。
 - ピークメモリ: Rust core は行スライス参照のみで追加確保なし
   （旧実装の `std::vector<std::thread>` に相当する Vec 1本を除く）。
-  実測は CI bench job で `/usr/bin/time -v` を併記する運用とする。
+  実測は CI bench job（core.yml `bench`）で `/usr/bin/time -v` を併記し
+  `peak_memory.log` として記録する。**粒度は bench プロセス全体**であり、
+  criterion が新旧両実装を同一プロセス内で実行するため実装別の分離計測では
+  ない点に注意（静穐環境での相対比較・回帰検知用途）。
