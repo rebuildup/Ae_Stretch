@@ -1,0 +1,109 @@
+{
+ "format_version": 1,
+ "date": "2027-01-01",
+ "source": "CI bench job (quiet environment), optimization rounds 1-3 of the perf-fix loop on branch 6 (PR #9 / Issue #6); final-condition measurement per ADR-0005",
+ "runs": [
+  {
+   "github_run": {
+    "id": 53173336318,
+    "commit": "3695260",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53173336318"
+   },
+   "note": "baseline for this loop: the two perf commits 037e5b2 (inline samplers, drop staging copies) and 3695260 (float bounds checks + to_int_unchecked) were already judged FAIL by the independent review",
+   "conclusion": "IMPROVEMENT_NOT_PROVEN: all 8 cases slower than ref (heavy +17.4..+25.0%, light +48.7/+16.2%)",
+   "median_rust_vs_ref_pct": {
+    "heavy_1080p_d8": 24.6,
+    "heavy_1080p_d16": 22.9,
+    "heavy_1080p_d32": 17.4,
+    "heavy_2160p_d8": 25.0,
+    "heavy_2160p_d16": 20.3,
+    "heavy_2160p_d32": 17.3,
+    "light_1080p_d8": 48.7,
+    "light_2160p_d8": 16.2
+   }
+  },
+  {
+   "github_run": {
+    "id": 53179030790,
+    "commit": "892e07f",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53179030790"
+   },
+   "change": "perf: inline the coordinate floor (legacy_floor, exact for all inputs) + whole-pixel single load/store (Ch::read_px/write_px) + hoist input_width_f/height_f",
+   "conclusion": "IMPROVEMENT_NOT_PROVEN: heavy d8/d16 and light 4K improved, but heavy d32 regressed vs the baseline run (+17.4 -> +31.5%) and light 1080p worsened (+48.7 -> +83..+89%): the single load/store round-trips the pixel through the channel type (extract+recompose chain), which the legacy struct copy does not have",
+   "median_rust_vs_ref_pct": {
+    "heavy_1080p_d8": 23.5,
+    "heavy_1080p_d16": 18.1,
+    "heavy_1080p_d32": 31.5,
+    "heavy_2160p_d8": 23.8,
+    "heavy_2160p_d16": 19.9,
+    "heavy_2160p_d32": 10.7,
+    "light_1080p_d8": 88.9,
+    "light_2160p_d8": 32.2
+   }
+  },
+  {
+   "github_run": {
+    "id": 53180425020,
+    "commit": "78c144c",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53180425020"
+   },
+   "change": "perf: branchless legacy_floor (u32 magnitude guard + to_int_unchecked + branchless frac select) + RowSampler direct-row selection hoisted to setup",
+   "conclusion": "IMPROVEMENT_NOT_PROVEN: mixed vs the baseline run (heavy d8 +30.3% vs +24.6% on this run) — runner heterogeneity is large (ref heavy d8 median 13.8/18.0/23.9 ms across runs for identical ref code); local cachegrind showed the mix improved (light Bc -32%)",
+   "median_rust_vs_ref_pct": {
+    "heavy_1080p_d8": 30.3,
+    "heavy_1080p_d16": 27.1,
+    "heavy_1080p_d32": 31.5,
+    "heavy_2160p_d8": 29.4,
+    "heavy_2160p_d16": 26.2,
+    "heavy_2160p_d32": 31.4,
+    "light_1080p_d8": 77.0,
+    "light_2160p_d8": 8.6
+   }
+  },
+  {
+   "github_run": {
+    "id": 53181618446,
+    "commit": "ce162b4",
+    "ref": "6",
+    "url": "https://github.com/rebuildup/Ae_Stretch/actions/runs/53181618446"
+   },
+   "change": "perf: raw whole-pixel copy in the whole-row shifted fast path (sample_row_fast_shift, direct row resolved in setup; legacy per-pixel sample_x accumulation and fast-path condition kept bit-exact)",
+   "conclusion": "IMPROVEMENT_ON_ALL_8_CASES vs the baseline run, but the acceptance target (heavy median >=10% faster than ref) is still NOT met: heavy +4.9..+17.9% slower than ref; light reached parity (+2.5%) and 4K light is 3.0% faster. Optimization rounds used: 3 (guideline max). Residual gap is heavy-case general-loop codegen quality (IPC), not instruction count (local callgrind: heavy Ir -1.9% vs ref)",
+   "median_rust_vs_ref_pct": {
+    "heavy_1080p_d8": 17.9,
+    "heavy_1080p_d16": 11.4,
+    "heavy_1080p_d32": 5.4,
+    "heavy_2160p_d8": 17.8,
+    "heavy_2160p_d16": 10.2,
+    "heavy_2160p_d32": 4.9,
+    "light_1080p_d8": 2.5,
+    "light_2160p_d8": -3.0
+   }
+  }
+ ],
+ "method_note": "ratios are within-run (same runner, same process): rust_core median / ref_ffi median - 1 per criterion invocation, then median over the 3 sequential invocations. Cross-run comparisons are dominated by runner heterogeneity (identical ref code measured 13.8-23.9 ms for heavy_1080p_d8 across these runs), so only within-run ratios are used for judgments.",
+ "local_deterministic_evidence": {
+  "tool": "valgrind callgrind/cachegrind on a standalone fixed-iteration harness (.tmp/prof; dev box, Linux x86_64, rustc 1.101.0)",
+  "heavy_1080p_d8_rust_vs_ref": {
+   "Ir_pct": -1.9,
+   "Dr_pct": -1.9,
+   "Dw_pct": -14.8,
+   "Bc_pct": -4.4,
+   "indirect_branches": "7.1k vs 6.2k (was 6.9M vs 6.2k before the floor fix: the PLT floorf calls are gone)"
+  },
+  "light_1080p_d8_rust_vs_ref": {
+   "Ir_pct": -20.0,
+   "Dr_pct": -88.0,
+   "Dw_pct": -55.9,
+   "Bc_pct": -31.5,
+   "indirect_branches": "7.1k vs 6.2k"
+  }
+ },
+ "not_run": {
+  "aexlo_old_vs_new_plugin_comparison": "SDK download token invalidated; needs user token renewal (SUPERVISION §1). NOT_RUN, not treated as success",
+  "ae_a8n_real_ae_verification": "no AE host in this environment. NOT_RUN"
+ }
+}

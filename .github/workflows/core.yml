@@ -58,6 +58,17 @@ jobs:
         run: cargo test --workspace --release
         working-directory: core
 
+      # Cross-target check (supervision ruling on the round-4 review): the
+      # SSE4.1 block path must stay behind target_arch = "x86_64", and no
+      # x86-only code may leak into the mac-arm64 product target. Compile-only
+      # (SDK-free); catches E0433-style cfg leaks across the workspace.
+      - name: cargo check (aarch64 cross-target)
+        if: steps.core.outputs.present == 'true'
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+          cargo check --workspace --target aarch64-unknown-linux-gnu
+        working-directory: core
+
       # Reference harness (Issue #4): the golden fixtures must regenerate
       # byte-identically from the verbatim legacy kernel, and the NEW host
       # layer linked against the real Rust staticlib must reproduce them.
