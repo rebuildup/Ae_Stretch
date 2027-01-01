@@ -50,9 +50,40 @@ criterion 0.5（sample_size=20 / warmup 1s / measurement 4s）、3連続実行�
 を確認 → 中央値比較を `verify/bench/results-<date>.json` に追記し本 ADR を更新する。
 判定が 10% 未満なら「改善未証明」のまま記録する（最適化完了とはしない）。
 
+## 静穐環境実測結果（CI bench job、2027-01-01 実施・確定）
+
+run: https://github.com/rebuildup/Ae_Stretch/actions/runs/53126903172
+（`ref=4`、commit `a63ea5b`、ubuntu-latest、criterion 3連続実行、
+全データ: `verify/bench/results-2027-01-01-ci.json`）。
+
+**判定: 劣化（REGRESSION_MEASURED）。受入目標（主要負荷で中央値 ≥10% 改善）は
+不達成であり、最適化完了とは主張しない。**
+
+主要負荷（heavy）の中央値比較:
+
+| 条件 | 旧実装 (ref_ffi) | Rust core | 差 |
+| --- | --- | --- | --- |
+| 1080p d8 | 17.985 ms | 24.782 ms | **+37.8%** |
+| 1080p d16 | 18.378 ms | 24.968 ms | **+35.9%** |
+| 1080p d32 | 11.167 ms | 19.194 ms | **+71.9%** |
+| 4K d8 | 69.167 ms | 95.585 ms | **+38.2%** |
+| 4K d16 | 71.365 ms | 96.466 ms | **+35.2%** |
+| 4K d32 | 43.301 ms | 74.223 ms | **+71.4%** |
+
+軽負荷（fast path）: 1080p **+151.0%**、4K **+122.3%**。
+
+- run間ばらつきは全条件 <2%（開発sandboxの2〜4倍変動と対照的）で、
+  **高信頼の負結果**である。以後の改善判定もこの job で再計測する。
+- ピークメモリ（プロセス粒度・新旧同一プロセス内実行のため分離計測ではない）:
+  Maximum resident set size = 約 452〜458 MB（3 run）。wall clock 2:13〜2:27。
+- 所見: 本PRの優先順位は SUPERVISION §5 どおりビット互換が最優先で、カーネルは
+  旧実装の演算順を逐次再現している（境界検査・slice indexチェック・行分割の
+  staging を含む）。劣化の是正は本Issueのスコープ外とし、後続の最適化作業
+  （golden byte-exact を維持したまま）で本 job を以て判定する。
+
 ## 補足
 
-- 全体（実バイナリ旧vs新）の性能測定は SDK token 復旧後の aexlo/CI で実施
+- 全体（実バイナル旧vs新）の性能測定は SDK token 復旧後の aexlo/CI で実施
   （本環境では NOT_RUN）。
 - ピークメモリ: Rust core は行スライス参照のみで追加確保なし
   （旧実装の `std::vector<std::thread>` に相当する Vec 1本を除く）。
