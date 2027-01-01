@@ -121,19 +121,34 @@ fn transparent<T: Ch>() -> Px<T> {
     [T::ZERO, T::ZERO, T::ZERO, T::ZERO]
 }
 
-/// Pixel staging area: one bounds check per pixel instead of per channel.
-/// `T::SIZE` is a monomorphization constant, so the channel slices below use
-/// constant ranges and compile to plain loads/stores.
+/// Pixel load: one bounds check per pixel, then per-channel reads directly
+/// from the source row (no staging copy — the legacy C++ reads the pixel
+/// struct straight from the row pointer, and this matches that access
+/// pattern). `T::SIZE` is a monomorphization constant, so the channel slices
+/// below use constant ranges and compile to plain loads.
+///
+/// # Safety of the unchecked access (SUPERVISION §5.2: pre-validated rows)
+///
+/// Every call site validates the pixel coordinates against the buffer's
+/// `width`/`height` before loading (`sample_bilinear` guards each corner
+/// with `in_bounds_XX`, `RowSampler::sample` with `x_in`/row presence), and
+/// `render()`'s validation guarantees `data.len() >= stride * height` with
+/// `stride >= width * 4 * T::SIZE`. For a validated coordinate
+/// (`off = y * stride + x * 4 * T::SIZE`, `0 <= x < width`,
+/// `0 <= y < height`) this gives `off + 4 * T::SIZE <= data.len()`, so the
+/// slice-bounds checks below are redundant with those preconditions. The
+/// `RowSampler` row slices keep the same invariant relative to their own
+/// length (their slice extends to the end of the input buffer and
+/// `x < width` bounds the offset well below it).
 #[inline]
 fn load_at<T: Ch>(data: &[u8], off: usize) -> Px<T> {
-    let mut tmp = [0u8; 16];
-    let src = &data[off..off + 4 * T::SIZE];
-    tmp[..4 * T::SIZE].copy_from_slice(src);
+    // SAFETY: see the function-level note above (validated coordinates).
+    let src = unsafe { data.get_unchecked(off..off + 4 * T::SIZE) };
     [
-        T::read(&tmp[0..T::SIZE]),
-        T::read(&tmp[T::SIZE..2 * T::SIZE]),
-        T::read(&tmp[2 * T::SIZE..3 * T::SIZE]),
-        T::read(&tmp[3 * T::SIZE..4 * T::SIZE]),
+        T::read(&src[0..T::SIZE]),
+        T::read(&src[T::SIZE..2 * T::SIZE]),
+        T::read(&src[2 * T::SIZE..3 * T::SIZE]),
+        T::read(&src[3 * T::SIZE..4 * T::SIZE]),
     ]
 }
 
@@ -142,22 +157,33 @@ fn row_offset<T: Ch>(stride: usize, x: i32, y: i32) -> usize {
     y as usize * stride + x as usize * 4 * T::SIZE
 }
 
+/// Pixel store: per-channel writes directly into the destination row
+/// (matches the legacy `out_row[x] = pixel` struct store; no staging copy).
+///
+/// # Safety of the unchecked access (SUPERVISION §5.2)
+///
+/// Every call site stores at `x` from a `0..width` loop counter, and the
+/// output rows come from `chunks_mut(out_stride)` of the buffer validated by
+/// `render()` (`out_stride >= width * 4 * T::SIZE`), so
+/// `x * 4 * T::SIZE + 4 * T::SIZE <= out_stride` always holds and the slice
+/// bounds check is redundant with those preconditions.
 #[inline]
 fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
-    let mut tmp = [0u8; 16];
-    for (i, ch) in px.into_iter().enumerate() {
-        ch.write(&mut tmp[i * T::SIZE..(i + 1) * T::SIZE]);
-    }
     let base = x * 4 * T::SIZE;
-    let dst = &mut row[base..base + 4 * T::SIZE];
-    dst.copy_from_slice(&tmp[..4 * T::SIZE]);
+    // SAFETY: see the function-level note above (loop-counter x < width).
+    let dst = unsafe { row.get_unchecked_mut(base..base + 4 * T::SIZE) };
+    for (i, ch) in px.into_iter().enumerate() {
+        ch.write(&mut dst[i * T::SIZE..(i + 1) * T::SIZE]);
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Sampling (ports of SampleBilinear / FastRowSampler / BlendPixels)
 // ---------------------------------------------------------------------------
 
-/// Port of `SampleBilinear<Pixel>`.
+/// Port of `SampleBilinear<Pixel>` (legacy `static inline`: keep it inlined
+/// here too, so the per-pixel call overhead does not dominate the kernel).
+#[inline(always)]
 fn sample_bilinear<T: Ch>(
     input: &[u8],
     stride: usize,
@@ -314,7 +340,8 @@ impl<'a, T: Ch> RowSampler<'a, T> {
     }
 
     /// Port of `FastRowSampler::Sample` (alpha-weighted interpolation).
-    #[inline]
+    /// Legacy `inline`: forced here as well (per-pixel call sites).
+    #[inline(always)]
     fn sample(&self, x: f32) -> Px<T> {
         let x0 = x.floor() as i32;
         let fx = x - x0 as f32;
