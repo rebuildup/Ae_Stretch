@@ -41,14 +41,20 @@ pub trait Ch: Copy + 'static {
 }
 
 /// Port of the legacy `ClampScalar` (NaN falls through both comparisons).
+/// Port of the legacy `ClampScalar` (NaN falls through both comparisons and
+/// returns v). Written as two selects — the same comparisons in the same
+/// order, each returning the same value — so the per-channel clamp compiles
+/// branchless (maxss/minss or cmovs) like the legacy x86 build's inline
+/// sequence, instead of two data-dependent branches per channel (up to 12
+/// `from_f` calls per pixel in the heavy general case). Bit-exact for all
+/// inputs: NaN -> both selects fall through -> v (NaN); -0.0 -> -0.0.
 #[inline]
 fn clamp_scalar(value: f32, min_value: f32, max_value: f32) -> f32 {
-    if value < min_value {
-        min_value
-    } else if value > max_value {
+    let c = if value < min_value { min_value } else { value };
+    if c > max_value {
         max_value
     } else {
-        value
+        c
     }
 }
 
