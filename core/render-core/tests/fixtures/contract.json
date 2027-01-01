@@ -1,0 +1,129 @@
+{
+  "comment": "Pre-change contract of the 361do Stretch effect, extracted from StretchPiPL.r / Stretch.h / Stretch.cpp / Win/Stretch.vcxproj / project.yml at baseline 41813e7653c509fe22a1fc435b57f56f6c10df0d. Fixed by core/render-core/tests/contract.rs; changes require ADR justification.",
+  "plugin": {
+    "pipl_name": "Stretch",
+    "match_name": "361do Stretch",
+    "category": "361do_plugins",
+    "register_call_name": "Stretch",
+    "register_call_match_name": "361do Stretch",
+    "register_call_category": "361do_plugins",
+    "entry_point": "EffectMain",
+    "support_url": "https://github.com/rebuildup/Ae_Stretch",
+    "code_version": [1, 2, 0],
+    "pipl_effect_version_literal": 589824,
+    "pipl_version": [2, 0],
+    "out_flags": 33555968,
+    "out_flags2": 134217856,
+    "out_flag_bits": [
+      "PF_OutFlag_DEEP_COLOR_AWARE",
+      "PF_OutFlag_PIX_INDEPENDENT",
+      "PF_OutFlag_I_EXPAND_BUFFER",
+      "PF_OutFlag2_SUPPORTS_THREADED_RENDERING",
+      "PF_OutFlag2_REVEALS_ZERO_ALPHA"
+    ],
+    "reserved_info": 0
+  },
+  "params": [
+    { "index": 0, "name": "Input", "type": "layer_input", "disk_id": null },
+    {
+      "index": 1,
+      "name": "Shift Amount",
+      "type": "float_slider",
+      "valid_min": 0.0,
+      "valid_max": 10000.0,
+      "slider_min": 0.0,
+      "slider_max": 500.0,
+      "default": 0.0,
+      "precision": "PF_Precision_INTEGER",
+      "disk_id": 1
+    },
+    {
+      "index": 2,
+      "name": "Anchor Point",
+      "type": "point",
+      "default": [50, 50],
+      "restrict_bounds": false,
+      "storage": "fixed_16.16_pixels",
+      "disk_id": 2
+    },
+    {
+      "index": 3,
+      "name": "Angle",
+      "type": "angle",
+      "default": 0.0,
+      "storage": "fixed_16.16_degrees",
+      "disk_id": 3
+    },
+    {
+      "index": 4,
+      "name": "Direction",
+      "type": "popup",
+      "choices": ["Both", "Forward", "Backward"],
+      "default": 1,
+      "disk_id": 4
+    }
+  ],
+  "depths": {
+    "declared": [8, 16, 32],
+    "render_dispatch": {
+      "8": "PF_Pixel (world_flags without PF_WorldFlag_DEEP)",
+      "16": "PF_Pixel16 (PF_WorldFlag_DEEP set)",
+      "32": "not selected by the legacy dispatch (PF_WorldFlag_DEEP is 16bpc-only; PF_GetPixelFormat is never called) - existing defect candidate, unchanged in this issue"
+    }
+  },
+  "render_path": [
+    "PF_Cmd_RENDER",
+    "Render",
+    "RenderGeneric<Pixel>",
+    "ProcessRowsBoth | ProcessRowsForward | ProcessRowsBackward",
+    "SampleBilinear / FastRowSampler / BlendPixels",
+    "SampleNearestNeighbor (defined but unused on the render path)"
+  ],
+  "kernel_constants": {
+    "ALPHA_THRESHOLD": 0.001,
+    "FEATHER_AMOUNT": 0.5,
+    "EPSILON": 0.001,
+    "WEIGHT_THRESHOLD": 0.999,
+    "copy_threshold_abs_effective_shift": 0.01,
+    "max_channel_16bpp": 32768,
+    "max_dimension": 16384,
+    "max_threads": 16
+  },
+  "pixel_layout": {
+    "order": "ARGB",
+    "note": "PF_Pixel field order alpha,red,green,blue verified against after-effects-sys 0.4.0 bindings; SUPERVISION.md 5.2 'BGRA' wording refers to the same buffers",
+    "depth8": "u8x4",
+    "depth16": "u16x4 (0..=32768)",
+    "depth32": "f32x4",
+    "premultiplied": true
+  },
+  "direction_semantics": {
+    "1": "Both (effective shift halved)",
+    "2": "Forward",
+    "3": "Backward",
+    "other": "Backward (legacy else-branch)"
+  },
+  "ffi": {
+    "symbol": "stretch_render_frame",
+    "status_codes": {
+      "Ok": 0,
+      "NullArgument": 1,
+      "InvalidGeometry": 2,
+      "BufferTooSmall": 3,
+      "UnsupportedDepth": 4,
+      "Misaligned": 5,
+      "Aliased": 6,
+      "Overflow": 7,
+      "Panic": 8,
+      "Internal": 9
+    },
+    "depth_codes": { "8": 8, "16": 16, "32": 32 },
+    "alignment": { "8": 1, "16": 2, "32": 4 }
+  },
+  "build": {
+    "win_toolset": "v143",
+    "win_source_files": ["Stretch.cpp", "Stretch_Strings.cpp", "StretchPiPL.rc", "Util/AEGP_SuiteHandler.cpp", "Util/MissingSuiteError.cpp"],
+    "mac_cpp_standard": "c++17",
+    "mac_archs_release": ["arm64", "x86_64"]
+  }
+}

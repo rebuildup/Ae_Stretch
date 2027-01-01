@@ -1,0 +1,65 @@
+# Manual verification entries (SUPERVISION.md 5.4 / 5.5, Issue #4).
+#
+# NOT_RUN until the AE SDK secret (`AE_SDK_DOWNLOAD_TOKEN`) is refreshed:
+# the aexlo job needs real plugin binaries built from the old and candidate
+# SHAs.
+#
+# NOTE (cross-project ruling): GitHub only registers a workflow on the
+# default branch, so a workflow_dispatch on THIS file cannot run before the
+# PR merges. The quiet-environment bench therefore lives in core.yml (job
+# `bench`, gated on workflow_dispatch) — dispatch core.yml with ref=<branch>
+# to run it. This file keeps the aexlo old-vs-new comparison job, which also
+# stays NOT_RUN until the SDK secret is refreshed.
+name: verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      old-plugin:
+        description: "Artifact or path of the old-SHA plugin binary"
+        required: false
+        default: ""
+      new-plugin:
+        description: "Artifact or path of the candidate plugin binary"
+        required: false
+        default: ""
+
+jobs:
+  # Old-vs-new plugin comparison through aexlo (hostless render).
+  # Requires plugin binaries; run only after the SDK secret is refreshed.
+  aexlo-compare:
+    if: ${{ github.event.inputs.old-plugin != '' && github.event.inputs.new-plugin != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            ext: aex
+          - os: macos-26
+            ext: plugin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable)
+        run: rustup default stable
+      - name: Build the comparison driver
+        run: cargo build --release --locked
+        working-directory: verify/aexlo
+      - name: Render (old)
+        run: cargo run --release --locked -- compare render "${{ github.event.inputs.old-plugin }}" old --timeout-secs 300
+        working-directory: verify/aexlo
+      - name: Render (new)
+        run: cargo run --release --locked -- compare render "${{ github.event.inputs.new-plugin }}" new --timeout-secs 300
+        working-directory: verify/aexlo
+      - name: Compare
+        run: cargo run --release --locked -- compare compare old new
+        working-directory: verify/aexlo
+      - name: Upload dumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aexlo-dumps-${{ matrix.os }}
+          path: |
+            verify/aexlo/old
+            verify/aexlo/new

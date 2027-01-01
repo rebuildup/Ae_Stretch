@@ -1,0 +1,1059 @@
+//! Verbatim port of the legacy Stretch render kernel
+//! (`ref/legacy/Stretch.cpp` at baseline `41813e7`):
+//! `ProcessRowsBoth` / `ProcessRowsForward` / `ProcessRowsBackward`,
+//! `SampleBilinear`, `FastRowSampler`, `BlendPixels` and the
+//! `PixelTraits` conversions.
+//!
+//! Every floating-point operation keeps the legacy evaluation order so the
+//! integer depths (8/16bpc) match the reference harness byte-for-byte and the
+//! float depth matches within the predefined tolerance
+//! (`docs/spec/render-core-contract.md`).
+
+use crate::{Direction, RenderParams};
+use std::marker::PhantomData;
+
+// Legacy constants (Stretch.h).
+pub const ALPHA_THRESHOLD: f32 = 0.001;
+pub const FEATHER_AMOUNT: f32 = 0.5;
+pub const EPSILON: f32 = 0.001;
+pub const WEIGHT_THRESHOLD: f32 = 0.999;
+
+// Legacy copy-path threshold (RenderGeneric).
+const COPY_THRESHOLD: f32 = 0.01;
+// Legacy thread cap (RenderGeneric).
+pub const MAX_THREADS: usize = 16;
+
+/// One color channel of a pixel; mirrors a `PixelTraits<PF_Pixel*>` specialization.
+pub trait Ch: Copy + 'static {
+    const ZERO: Self;
+    const SIZE: usize;
+    fn to_f(self) -> f32;
+    fn from_f(v: f32) -> Self;
+    fn read(p: &[u8]) -> Self;
+    fn write(self, p: &mut [u8]);
+}
+
+/// Port of the legacy `ClampScalar` (NaN falls through both comparisons).
+#[inline]
+fn clamp_scalar(value: f32, min_value: f32, max_value: f32) -> f32 {
+    if value < min_value {
+        min_value
+    } else if value > max_value {
+        max_value
+    } else {
+        value
+    }
+}
+
+impl Ch for u8 {
+    const ZERO: u8 = 0;
+    const SIZE: usize = 1;
+    #[inline]
+    fn to_f(self) -> f32 {
+        self as f32
+    }
+    #[inline]
+    fn from_f(v: f32) -> u8 {
+        // static_cast<A_u_char>(ClampScalar(v, 0, 255) + 0.5f): trunc toward zero.
+        (clamp_scalar(v, 0.0, 255.0) + 0.5) as u8
+    }
+    #[inline]
+    fn read(p: &[u8]) -> u8 {
+        p[0]
+    }
+    #[inline]
+    fn write(self, p: &mut [u8]) {
+        p[0] = self;
+    }
+}
+
+impl Ch for u16 {
+    const ZERO: u16 = 0;
+    const SIZE: usize = 2;
+    #[inline]
+    fn to_f(self) -> f32 {
+        self as f32
+    }
+    #[inline]
+    fn from_f(v: f32) -> u16 {
+        (clamp_scalar(v, 0.0, 32768.0) + 0.5) as u16
+    }
+    #[inline]
+    fn read(p: &[u8]) -> u16 {
+        u16::from_ne_bytes([p[0], p[1]])
+    }
+    #[inline]
+    fn write(self, p: &mut [u8]) {
+        p[..2].copy_from_slice(&self.to_ne_bytes());
+    }
+}
+
+impl Ch for f32 {
+    const ZERO: f32 = 0.0;
+    const SIZE: usize = 4;
+    #[inline]
+    fn to_f(self) -> f32 {
+        self
+    }
+    #[inline]
+    fn from_f(v: f32) -> f32 {
+        v
+    }
+    #[inline]
+    fn read(p: &[u8]) -> f32 {
+        f32::from_ne_bytes([p[0], p[1], p[2], p[3]])
+    }
+    #[inline]
+    fn write(self, p: &mut [u8]) {
+        p[..4].copy_from_slice(&self.to_ne_bytes());
+    }
+}
+
+/// A pixel as `[alpha, red, green, blue]` (memory order ARGB).
+type Px<T> = [T; 4];
+const A: usize = 0;
+const R: usize = 1;
+const G: usize = 2;
+const B: usize = 3;
+
+#[inline]
+fn transparent<T: Ch>() -> Px<T> {
+    [T::ZERO, T::ZERO, T::ZERO, T::ZERO]
+}
+
+/// Pixel staging area: one bounds check per pixel instead of per channel.
+/// `T::SIZE` is a monomorphization constant, so the channel slices below use
+/// constant ranges and compile to plain loads/stores.
+#[inline]
+fn load_at<T: Ch>(data: &[u8], off: usize) -> Px<T> {
+    let mut tmp = [0u8; 16];
+    let src = &data[off..off + 4 * T::SIZE];
+    tmp[..4 * T::SIZE].copy_from_slice(src);
+    [
+        T::read(&tmp[0..T::SIZE]),
+        T::read(&tmp[T::SIZE..2 * T::SIZE]),
+        T::read(&tmp[2 * T::SIZE..3 * T::SIZE]),
+        T::read(&tmp[3 * T::SIZE..4 * T::SIZE]),
+    ]
+}
+
+#[inline]
+fn row_offset<T: Ch>(stride: usize, x: i32, y: i32) -> usize {
+    y as usize * stride + x as usize * 4 * T::SIZE
+}
+
+#[inline]
+fn store_at<T: Ch>(row: &mut [u8], x: usize, px: Px<T>) {
+    let mut tmp = [0u8; 16];
+    for (i, ch) in px.into_iter().enumerate() {
+        ch.write(&mut tmp[i * T::SIZE..(i + 1) * T::SIZE]);
+    }
+    let base = x * 4 * T::SIZE;
+    let dst = &mut row[base..base + 4 * T::SIZE];
+    dst.copy_from_slice(&tmp[..4 * T::SIZE]);
+}
+
+// ---------------------------------------------------------------------------
+// Sampling (ports of SampleBilinear / FastRowSampler / BlendPixels)
+// ---------------------------------------------------------------------------
+
+/// Port of `SampleBilinear<Pixel>`.
+fn sample_bilinear<T: Ch>(
+    input: &[u8],
+    stride: usize,
+    width: i32,
+    height: i32,
+    xf: f32,
+    yf: f32,
+) -> Px<T> {
+    // Get integer and fractional parts.
+    let x0 = xf.floor() as i32;
+    let y0 = yf.floor() as i32;
+    let fx = xf - x0 as f32;
+    let fy = yf - y0 as f32;
+
+    // Fast path: coordinate is (nearly) integer. The legacy code returns
+    // transparent when this coordinate is out of bounds (no bilinear).
+    if fx < EPSILON && fy < EPSILON {
+        if x0 >= 0 && x0 < width && y0 >= 0 && y0 < height {
+            return load_at::<T>(input, row_offset::<T>(stride, x0, y0));
+        }
+        return transparent();
+    }
+
+    let x1 = x0 + 1;
+    let y1 = y0 + 1;
+
+    let in_bounds_00 = x0 >= 0 && x0 < width && y0 >= 0 && y0 < height;
+    let in_bounds_10 = x1 >= 0 && x1 < width && y0 >= 0 && y0 < height;
+    let in_bounds_01 = x0 >= 0 && x0 < width && y1 >= 0 && y1 < height;
+    let in_bounds_11 = x1 >= 0 && x1 < width && y1 >= 0 && y1 < height;
+
+    if !in_bounds_00 && !in_bounds_10 && !in_bounds_01 && !in_bounds_11 {
+        return transparent();
+    }
+
+    let p00 = if in_bounds_00 {
+        load_at::<T>(input, row_offset::<T>(stride, x0, y0))
+    } else {
+        transparent()
+    };
+    let p10 = if in_bounds_10 {
+        load_at::<T>(input, row_offset::<T>(stride, x1, y0))
+    } else {
+        transparent()
+    };
+    let p01 = if in_bounds_01 {
+        load_at::<T>(input, row_offset::<T>(stride, x0, y1))
+    } else {
+        transparent()
+    };
+    let p11 = if in_bounds_11 {
+        load_at::<T>(input, row_offset::<T>(stride, x1, y1))
+    } else {
+        transparent()
+    };
+
+    // Bilinear weights.
+    let inv_fx = 1.0 - fx;
+    let inv_fy = 1.0 - fy;
+    let w00 = inv_fx * inv_fy;
+    let w10 = fx * inv_fy;
+    let w01 = inv_fx * fy;
+    let w11 = fx * fy;
+
+    let a00 = p00[A].to_f();
+    let a10 = p10[A].to_f();
+    let a01 = p01[A].to_f();
+    let a11 = p11[A].to_f();
+
+    let mut total_weight = 0.0f32;
+    let mut r = 0.0f32;
+    let mut g = 0.0f32;
+    let mut b = 0.0f32;
+    let mut a = 0.0f32;
+
+    if a00 > ALPHA_THRESHOLD {
+        let weight = w00 * a00;
+        total_weight += weight;
+        r += p00[R].to_f() * weight;
+        g += p00[G].to_f() * weight;
+        b += p00[B].to_f() * weight;
+        a += a00 * w00;
+    }
+    if a10 > ALPHA_THRESHOLD {
+        let weight = w10 * a10;
+        total_weight += weight;
+        r += p10[R].to_f() * weight;
+        g += p10[G].to_f() * weight;
+        b += p10[B].to_f() * weight;
+        a += a10 * w10;
+    }
+    if a01 > ALPHA_THRESHOLD {
+        let weight = w01 * a01;
+        total_weight += weight;
+        r += p01[R].to_f() * weight;
+        g += p01[G].to_f() * weight;
+        b += p01[B].to_f() * weight;
+        a += a01 * w01;
+    }
+    if a11 > ALPHA_THRESHOLD {
+        let weight = w11 * a11;
+        total_weight += weight;
+        r += p11[R].to_f() * weight;
+        g += p11[G].to_f() * weight;
+        b += p11[B].to_f() * weight;
+        a += a11 * w11;
+    }
+
+    if total_weight > ALPHA_THRESHOLD {
+        let inv_weight = 1.0 / total_weight;
+        [
+            T::from_f(a),
+            T::from_f(r * inv_weight),
+            T::from_f(g * inv_weight),
+            T::from_f(b * inv_weight),
+        ]
+    } else {
+        transparent()
+    }
+}
+
+/// Port of `FastRowSampler<Pixel>` (constant-Y row sampler).
+struct RowSampler<'a, T: Ch> {
+    row0: Option<&'a [u8]>,
+    row1: Option<&'a [u8]>,
+    w0_y: f32,
+    w1_y: f32,
+    width: i32,
+    _px: PhantomData<T>,
+}
+
+impl<'a, T: Ch> RowSampler<'a, T> {
+    /// Port of `FastRowSampler::Setup`.
+    fn setup(input: &'a [u8], stride: usize, w: i32, h: i32, y: f32) -> Self {
+        let y0 = y.floor() as i32;
+        let y1 = y0 + 1;
+        let fy = y - y0 as f32;
+        RowSampler {
+            w0_y: 1.0 - fy,
+            w1_y: fy,
+            row0: if y0 >= 0 && y0 < h {
+                Some(&input[y0 as usize * stride..])
+            } else {
+                None
+            },
+            row1: if y1 >= 0 && y1 < h {
+                Some(&input[y1 as usize * stride..])
+            } else {
+                None
+            },
+            width: w,
+            _px: PhantomData,
+        }
+    }
+
+    /// Port of `FastRowSampler::Sample` (alpha-weighted interpolation).
+    #[inline]
+    fn sample(&self, x: f32) -> Px<T> {
+        let x0 = x.floor() as i32;
+        let fx = x - x0 as f32;
+
+        // Fast path: X is (nearly) integer and one row dominates.
+        if fx < EPSILON && x0 >= 0 && x0 < self.width {
+            if let Some(row0) = self.row0 {
+                if self.w0_y > WEIGHT_THRESHOLD {
+                    return load_at::<T>(row0, x0 as usize * 4 * T::SIZE);
+                }
+            }
+            if let Some(row1) = self.row1 {
+                if self.w1_y > WEIGHT_THRESHOLD {
+                    return load_at::<T>(row1, x0 as usize * 4 * T::SIZE);
+                }
+            }
+        }
+
+        let x1 = x0 + 1;
+        let inv_fx = 1.0 - fx;
+
+        let x0_in = x0 >= 0 && x0 < self.width;
+        let x1_in = x1 >= 0 && x1 < self.width;
+
+        if self.row0.is_none() && self.row1.is_none() {
+            return transparent();
+        }
+
+        let mut total_weight = 0.0f32;
+        let mut r = 0.0f32;
+        let mut g = 0.0f32;
+        let mut b = 0.0f32;
+        let mut a = 0.0f32;
+
+        // Contribution from row 0.
+        if let Some(row0) = self.row0 {
+            if x0_in {
+                let p = load_at::<T>(row0, x0 as usize * 4 * T::SIZE);
+                let pa = p[A].to_f();
+                if pa > ALPHA_THRESHOLD {
+                    let w = self.w0_y * inv_fx;
+                    let weight = w * pa;
+                    total_weight += weight;
+                    r += p[R].to_f() * weight;
+                    g += p[G].to_f() * weight;
+                    b += p[B].to_f() * weight;
+                    a += pa * w;
+                }
+            }
+            if x1_in {
+                let p = load_at::<T>(row0, x1 as usize * 4 * T::SIZE);
+                let pa = p[A].to_f();
+                if pa > ALPHA_THRESHOLD {
+                    let w = self.w0_y * fx;
+                    let weight = w * pa;
+                    total_weight += weight;
+                    r += p[R].to_f() * weight;
+                    g += p[G].to_f() * weight;
+                    b += p[B].to_f() * weight;
+                    a += pa * w;
+                }
+            }
+        }
+        // Contribution from row 1.
+        if let Some(row1) = self.row1 {
+            if x0_in {
+                let p = load_at::<T>(row1, x0 as usize * 4 * T::SIZE);
+                let pa = p[A].to_f();
+                if pa > ALPHA_THRESHOLD {
+                    let w = self.w1_y * inv_fx;
+                    let weight = w * pa;
+                    total_weight += weight;
+                    r += p[R].to_f() * weight;
+                    g += p[G].to_f() * weight;
+                    b += p[B].to_f() * weight;
+                    a += pa * w;
+                }
+            }
+            if x1_in {
+                let p = load_at::<T>(row1, x1 as usize * 4 * T::SIZE);
+                let pa = p[A].to_f();
+                if pa > ALPHA_THRESHOLD {
+                    let w = self.w1_y * fx;
+                    let weight = w * pa;
+                    total_weight += weight;
+                    r += p[R].to_f() * weight;
+                    g += p[G].to_f() * weight;
+                    b += p[B].to_f() * weight;
+                    a += pa * w;
+                }
+            }
+        }
+
+        if total_weight > ALPHA_THRESHOLD {
+            let inv_weight = 1.0 / total_weight;
+            [
+                T::from_f(a),
+                T::from_f(r * inv_weight),
+                T::from_f(g * inv_weight),
+                T::from_f(b * inv_weight),
+            ]
+        } else {
+            transparent()
+        }
+    }
+}
+
+/// Port of `BlendPixels<Pixel>`: coverage 0 = pixel_a, 1 = pixel_b.
+#[inline]
+fn blend_pixels<T: Ch>(pixel_a: Px<T>, pixel_b: Px<T>, coverage: f32) -> Px<T> {
+    let coverage = clamp_scalar(coverage, 0.0, 1.0);
+    let inv_coverage = 1.0 - coverage;
+    [
+        T::from_f(pixel_a[A].to_f() * inv_coverage + pixel_b[A].to_f() * coverage),
+        T::from_f(pixel_a[R].to_f() * inv_coverage + pixel_b[R].to_f() * coverage),
+        T::from_f(pixel_a[G].to_f() * inv_coverage + pixel_b[G].to_f() * coverage),
+        T::from_f(pixel_a[B].to_f() * inv_coverage + pixel_b[B].to_f() * coverage),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Row-group processing (ports of ProcessRowsBoth / Forward / Backward)
+// ---------------------------------------------------------------------------
+
+/// Port of `StretchRenderContext<Pixel>`. `height` mirrors the legacy struct
+/// field set (the row partitioning owns the output height, so it is unused).
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct KCtx {
+    width: i32,
+    height: i32,
+    input_width: i32,
+    input_height: i32,
+    anchor_x: f32,
+    anchor_y: f32,
+    eff: f32,
+    shift_vec_x: f32,
+    shift_vec_y: f32,
+    perp_x: f32,
+    perp_y: f32,
+    para_x: f32,
+    para_y: f32,
+    output_origin_x: f32,
+    output_origin_y: f32,
+}
+
+/// Port of `ProcessRowsBoth`.
+fn process_rows_both<T: Ch>(
+    ctx: &KCtx,
+    input: &[u8],
+    in_stride: usize,
+    rows: &mut [&mut [u8]],
+    start_y: i32,
+) {
+    let eff = ctx.eff;
+    let anchor_x_f = ctx.anchor_x;
+    let anchor_y_f = ctx.anchor_y;
+
+    for (j, out_row) in rows.iter_mut().enumerate() {
+        let y = start_y + j as i32;
+        let yf_output = y as f32;
+        let yf_input = yf_output - ctx.output_origin_y;
+
+        let dy = yf_input - anchor_y_f;
+
+        let dx0 = 0.0 - ctx.output_origin_x - anchor_x_f;
+        let dxn = (ctx.width - 1) as f32 - ctx.output_origin_x - anchor_x_f;
+
+        let base_perp = dy * ctx.perp_y;
+        let dist0 = dx0 * ctx.perp_x + base_perp;
+        let distn = dxn * ctx.perp_x + base_perp;
+
+        // Legacy std::min/std::max comparison order (bug-for-bug NaN semantics).
+        let row_min = if distn < dist0 { distn } else { dist0 };
+        let row_max = if dist0 < distn { distn } else { dist0 };
+
+        let base_para = dy * ctx.para_y;
+
+        let mut sample_x = 0.0 - ctx.output_origin_x;
+        let sample_y = yf_input;
+
+        // Whole row on the negative side beyond the gap: shift in +direction.
+        if row_max <= -eff {
+            let sy = sample_y + ctx.shift_vec_y;
+            let sampler =
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+            for x in 0..ctx.width {
+                let sx = sample_x + ctx.shift_vec_x;
+                let px = sampler.sample(sx);
+                store_at::<T>(out_row, x as usize, px);
+                sample_x += 1.0;
+            }
+            continue;
+        }
+
+        // Whole row on the positive side beyond the gap: shift in -direction.
+        if row_min >= eff {
+            let sy = sample_y - ctx.shift_vec_y;
+            let sampler =
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+            for x in 0..ctx.width {
+                let sx = sample_x - ctx.shift_vec_x;
+                let px = sampler.sample(sx);
+                store_at::<T>(out_row, x as usize, px);
+                sample_x += 1.0;
+            }
+            continue;
+        }
+
+        // Whole row inside the gap: border sampling only.
+        if row_min > -eff && row_max < eff {
+            let mut proj_len = dx0 * ctx.para_x + base_para;
+            for x in 0..ctx.width {
+                let border_x = anchor_x_f + proj_len * ctx.para_x;
+                let border_y = anchor_y_f + proj_len * ctx.para_y;
+                let px = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                store_at::<T>(out_row, x as usize, px);
+                proj_len += ctx.para_x;
+            }
+            continue;
+        }
+
+        // General case: mix of negative side, gap, and positive side.
+        let mut dist = dist0;
+        let mut proj_len = dx0 * ctx.para_x + base_para;
+
+        let feather = FEATHER_AMOUNT;
+        let eff_plus_feather = eff + feather;
+        let eff_minus_feather = eff - feather;
+        let neg_eff_plus_feather = -eff + feather;
+        let neg_eff_minus_feather = -eff - feather;
+        let feather_inv = 1.0 / (2.0 * feather);
+
+        for x in 0..ctx.width {
+            let border_x = anchor_x_f + proj_len * ctx.para_x;
+            let border_y = anchor_y_f + proj_len * ctx.para_y;
+
+            let px = if dist > eff_plus_feather {
+                let sx = sample_x - ctx.shift_vec_x;
+                let sy = sample_y - ctx.shift_vec_y;
+                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+            } else if dist < neg_eff_minus_feather {
+                let sx = sample_x + ctx.shift_vec_x;
+                let sy = sample_y + ctx.shift_vec_y;
+                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+            } else if dist > eff_minus_feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let sx_shifted = sample_x - ctx.shift_vec_x;
+                let sy_shifted = sample_y - ctx.shift_vec_y;
+                let shifted_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sx_shifted,
+                    sy_shifted,
+                );
+                let coverage = (dist - eff_minus_feather) * feather_inv;
+                blend_pixels(border_pixel, shifted_pixel, coverage)
+            } else if dist < neg_eff_plus_feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let sx_shifted = sample_x + ctx.shift_vec_x;
+                let sy_shifted = sample_y + ctx.shift_vec_y;
+                let shifted_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sx_shifted,
+                    sy_shifted,
+                );
+                let coverage = (neg_eff_plus_feather - dist) * feather_inv;
+                blend_pixels(border_pixel, shifted_pixel, coverage)
+            } else {
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                )
+            };
+            store_at::<T>(out_row, x as usize, px);
+
+            sample_x += 1.0;
+            dist += ctx.perp_x;
+            proj_len += ctx.para_x;
+        }
+    }
+}
+
+/// Port of `ProcessRowsForward`.
+fn process_rows_forward<T: Ch>(
+    ctx: &KCtx,
+    input: &[u8],
+    in_stride: usize,
+    rows: &mut [&mut [u8]],
+    start_y: i32,
+) {
+    let eff = ctx.eff;
+    let anchor_x_f = ctx.anchor_x;
+    let anchor_y_f = ctx.anchor_y;
+
+    for (j, out_row) in rows.iter_mut().enumerate() {
+        let y = start_y + j as i32;
+        let yf_output = y as f32;
+        let yf_input = yf_output - ctx.output_origin_y;
+
+        let dy = yf_input - anchor_y_f;
+
+        let dx0 = 0.0 - ctx.output_origin_x - anchor_x_f;
+        let dxn = (ctx.width - 1) as f32 - ctx.output_origin_x - anchor_x_f;
+
+        let base_perp = dy * ctx.perp_y;
+        let dist0 = dx0 * ctx.perp_x + base_perp;
+        let distn = dxn * ctx.perp_x + base_perp;
+
+        // Legacy std::min/std::max comparison order (bug-for-bug NaN semantics).
+        let row_min = if distn < dist0 { distn } else { dist0 };
+        let row_max = if dist0 < distn { distn } else { dist0 };
+
+        let base_para = dy * ctx.para_y;
+
+        let mut sample_x = 0.0 - ctx.output_origin_x;
+        let sample_y = yf_input;
+
+        // Whole row fully shifted (dist >= eff).
+        if row_min >= eff {
+            let sy = sample_y - ctx.shift_vec_y;
+            let sampler =
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+            for x in 0..ctx.width {
+                let sx = sample_x - ctx.shift_vec_x;
+                let px = sampler.sample(sx);
+                store_at::<T>(out_row, x as usize, px);
+                sample_x += 1.0;
+            }
+            continue;
+        }
+
+        // Whole row within the gap: border only.
+        if row_min >= 0.0 && row_max < eff {
+            let mut proj_len = dx0 * ctx.para_x + base_para;
+            for x in 0..ctx.width {
+                let border_x = anchor_x_f + proj_len * ctx.para_x;
+                let border_y = anchor_y_f + proj_len * ctx.para_y;
+                let px = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                store_at::<T>(out_row, x as usize, px);
+                proj_len += ctx.para_x;
+            }
+            continue;
+        }
+
+        // General case.
+        let mut dist = dist0;
+        let mut proj_len = dx0 * ctx.para_x + base_para;
+
+        let feather = FEATHER_AMOUNT;
+        let eff_plus_feather = eff + feather;
+        let eff_minus_feather = eff - feather;
+        let feather_inv = 1.0 / (2.0 * feather);
+
+        for x in 0..ctx.width {
+            let border_x = anchor_x_f + proj_len * ctx.para_x;
+            let border_y = anchor_y_f + proj_len * ctx.para_y;
+
+            let px = if dist < -feather {
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sample_x,
+                    sample_y,
+                )
+            } else if dist > eff_plus_feather {
+                let sx = sample_x - ctx.shift_vec_x;
+                let sy = sample_y - ctx.shift_vec_y;
+                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+            } else if dist <= feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let original_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sample_x,
+                    sample_y,
+                );
+                let t = (dist + feather) * feather_inv;
+                blend_pixels(original_pixel, border_pixel, t)
+            } else if dist > eff_minus_feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let sx_shifted = sample_x - ctx.shift_vec_x;
+                let sy_shifted = sample_y - ctx.shift_vec_y;
+                let shifted_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sx_shifted,
+                    sy_shifted,
+                );
+                let t = (dist - eff_minus_feather) * feather_inv;
+                blend_pixels(border_pixel, shifted_pixel, t)
+            } else {
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                )
+            };
+
+            store_at::<T>(out_row, x as usize, px);
+
+            sample_x += 1.0;
+            dist += ctx.perp_x;
+            proj_len += ctx.para_x;
+        }
+    }
+}
+
+/// Port of `ProcessRowsBackward`.
+fn process_rows_backward<T: Ch>(
+    ctx: &KCtx,
+    input: &[u8],
+    in_stride: usize,
+    rows: &mut [&mut [u8]],
+    start_y: i32,
+) {
+    let eff = ctx.eff;
+    let anchor_x_f = ctx.anchor_x;
+    let anchor_y_f = ctx.anchor_y;
+
+    for (j, out_row) in rows.iter_mut().enumerate() {
+        let y = start_y + j as i32;
+        let yf_output = y as f32;
+        let yf_input = yf_output - ctx.output_origin_y;
+
+        let dy = yf_input - anchor_y_f;
+
+        let dx0 = 0.0 - ctx.output_origin_x - anchor_x_f;
+        let dxn = (ctx.width - 1) as f32 - ctx.output_origin_x - anchor_x_f;
+
+        let base_perp = dy * ctx.perp_y;
+        let dist0 = dx0 * ctx.perp_x + base_perp;
+        let distn = dxn * ctx.perp_x + base_perp;
+
+        // Legacy std::min/std::max comparison order (bug-for-bug NaN semantics).
+        let row_min = if distn < dist0 { distn } else { dist0 };
+        let row_max = if dist0 < distn { distn } else { dist0 };
+
+        let base_para = dy * ctx.para_y;
+
+        let mut sample_x = 0.0 - ctx.output_origin_x;
+        let sample_y = yf_input;
+
+        // Whole row fully shifted (dist <= -eff).
+        if row_max <= -eff {
+            let sy = sample_y + ctx.shift_vec_y;
+            let sampler =
+                RowSampler::<T>::setup(input, in_stride, ctx.input_width, ctx.input_height, sy);
+            for x in 0..ctx.width {
+                let sx = sample_x + ctx.shift_vec_x;
+                let px = sampler.sample(sx);
+                store_at::<T>(out_row, x as usize, px);
+                sample_x += 1.0;
+            }
+            continue;
+        }
+
+        // Whole row within the gap: border only.
+        if row_min > -eff && row_max <= 0.0 {
+            let mut proj_len = dx0 * ctx.para_x + base_para;
+            for x in 0..ctx.width {
+                let border_x = anchor_x_f + proj_len * ctx.para_x;
+                let border_y = anchor_y_f + proj_len * ctx.para_y;
+                let px = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                store_at::<T>(out_row, x as usize, px);
+                proj_len += ctx.para_x;
+            }
+            continue;
+        }
+
+        // General case.
+        let mut dist = dist0;
+        let mut proj_len = dx0 * ctx.para_x + base_para;
+
+        let feather = FEATHER_AMOUNT;
+        let neg_eff_plus_feather = -eff + feather;
+        let neg_eff_minus_feather = -eff - feather;
+        let feather_inv = 1.0 / (2.0 * feather);
+
+        for x in 0..ctx.width {
+            let border_x = anchor_x_f + proj_len * ctx.para_x;
+            let border_y = anchor_y_f + proj_len * ctx.para_y;
+
+            let px = if dist > feather {
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sample_x,
+                    sample_y,
+                )
+            } else if dist < neg_eff_minus_feather {
+                let sx = sample_x + ctx.shift_vec_x;
+                let sy = sample_y + ctx.shift_vec_y;
+                sample_bilinear::<T>(input, in_stride, ctx.input_width, ctx.input_height, sx, sy)
+            } else if dist >= -feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let original_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sample_x,
+                    sample_y,
+                );
+                let t = (feather - dist) * feather_inv;
+                blend_pixels(original_pixel, border_pixel, t)
+            } else if dist < neg_eff_plus_feather {
+                let border_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                );
+                let sx_shifted = sample_x + ctx.shift_vec_x;
+                let sy_shifted = sample_y + ctx.shift_vec_y;
+                let shifted_pixel = sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    sx_shifted,
+                    sy_shifted,
+                );
+                let t = (neg_eff_plus_feather - dist) * feather_inv;
+                blend_pixels(border_pixel, shifted_pixel, t)
+            } else {
+                sample_bilinear::<T>(
+                    input,
+                    in_stride,
+                    ctx.input_width,
+                    ctx.input_height,
+                    border_x,
+                    border_y,
+                )
+            };
+
+            store_at::<T>(out_row, x as usize, px);
+
+            sample_x += 1.0;
+            dist += ctx.perp_x;
+            proj_len += ctx.para_x;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch (port of RenderGeneric minus the SDK-owned parts)
+// ---------------------------------------------------------------------------
+
+/// Legacy `PF_COPY`-equivalent row copy for the `|shift| < 0.01` path.
+/// Copies `min(width, input_width)` pixels of `min(height, input_height)` rows;
+/// row padding is never touched.
+#[allow(clippy::too_many_arguments)] // mirrors the legacy PF_COPY(src, dst) call sites
+fn copy_rows<T: Ch>(
+    input: &[u8],
+    in_stride: usize,
+    in_width: i32,
+    in_height: i32,
+    output: &mut [u8],
+    out_stride: usize,
+    width: i32,
+    height: i32,
+) {
+    let w = in_width.min(width);
+    let h = in_height.min(height);
+    let bytes = w as usize * 4 * T::SIZE;
+    for y in 0..h {
+        let src = &input[y as usize * in_stride..y as usize * in_stride + bytes];
+        let dst = &mut output[y as usize * out_stride..y as usize * out_stride + bytes];
+        dst.copy_from_slice(src);
+    }
+}
+
+/// Render dispatch: pure-buffer equivalent of the legacy `RenderGeneric<Pixel>`.
+/// Buffer validation is done by the caller; this function only renders.
+pub(crate) fn render_dispatch<T: Ch>(
+    params: &RenderParams,
+    input: &[u8],
+    in_stride: usize,
+    output: &mut [u8],
+    out_stride: usize,
+) {
+    // Legacy order: sanitize, then copy-check, then halve for Both.
+    let mut eff = params.shift_amount;
+    if !eff.is_finite() {
+        eff = 0.0;
+    }
+    if eff.abs() < COPY_THRESHOLD {
+        copy_rows::<T>(
+            input,
+            in_stride,
+            params.input_width,
+            params.input_height,
+            output,
+            out_stride,
+            params.width,
+            params.height,
+        );
+        return;
+    }
+    if params.direction == Direction::Both {
+        eff *= 0.5;
+    }
+
+    // Precompute vectors (legacy: std::sin/std::cos on f32, glibc sinf/cosf).
+    let angle_rad = params.angle_deg * (core::f32::consts::PI / 180.0);
+    let sn = angle_rad.sin();
+    let cs = angle_rad.cos();
+    let perp_x = -sn;
+    let perp_y = cs;
+    let shift_vec_x = perp_x * eff;
+    let shift_vec_y = perp_y * eff;
+    let para_x = cs;
+    let para_y = sn;
+
+    let ctx = KCtx {
+        width: params.width,
+        height: params.height,
+        input_width: params.input_width,
+        input_height: params.input_height,
+        anchor_x: params.anchor_x,
+        anchor_y: params.anchor_y,
+        eff,
+        shift_vec_x,
+        shift_vec_y,
+        perp_x,
+        perp_y,
+        para_x,
+        para_y,
+        output_origin_x: params.output_origin_x,
+        output_origin_y: params.output_origin_y,
+    };
+
+    // Parallel row groups, same partitioning as the legacy std::thread loop.
+    let height = params.height;
+    let hw = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let num_threads = MAX_THREADS.min(hw.max(1)) as i32;
+    let rows_per_thread = (height + num_threads - 1) / num_threads;
+
+    let usable = out_stride * height as usize;
+    let mut rows: Vec<&mut [u8]> = output[..usable].chunks_mut(out_stride).collect();
+    let row_chunks = rows.chunks_mut(rows_per_thread.max(1) as usize);
+
+    let direction = params.direction;
+    std::thread::scope(|scope| {
+        for (t, chunk) in row_chunks.enumerate() {
+            let start_y = (t as i32) * rows_per_thread;
+            if start_y >= height {
+                break;
+            }
+            scope.spawn(move || match direction {
+                Direction::Both => process_rows_both::<T>(&ctx, input, in_stride, chunk, start_y),
+                Direction::Forward => {
+                    process_rows_forward::<T>(&ctx, input, in_stride, chunk, start_y)
+                }
+                Direction::Backward => {
+                    process_rows_backward::<T>(&ctx, input, in_stride, chunk, start_y)
+                }
+            });
+        }
+    });
+}

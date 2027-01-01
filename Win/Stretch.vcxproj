@@ -137,7 +137,13 @@
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Culture>0x0409</Culture>
     </ResourceCompile>
+    <PreBuildEvent>
+      <Message>Build the Rust render core staticlib (x86_64-pc-windows-msvc)</Message>
+      <Command>cd /d $(ProjectDir)..\core &amp;&amp; cargo build --release -p render-ffi --target x86_64-pc-windows-msvc</Command>
+    </PreBuildEvent>
     <Link>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\core\target\x86_64-pc-windows-msvc\release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>render_ffi.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ShowProgress>NotSet</ShowProgress>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -192,7 +198,13 @@
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Culture>0x0409</Culture>
     </ResourceCompile>
+    <PreBuildEvent>
+      <Message>Build the Rust render core staticlib (aarch64-pc-windows-msvc)</Message>
+      <Command>cd /d $(ProjectDir)..\core &amp;&amp; cargo build --release -p render-ffi --target aarch64-pc-windows-msvc</Command>
+    </PreBuildEvent>
     <Link>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\core\target\aarch64-pc-windows-msvc\release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>render_ffi.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ShowProgress>NotSet</ShowProgress>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -247,7 +259,13 @@
       <PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Culture>0x0409</Culture>
     </ResourceCompile>
+    <PreBuildEvent>
+      <Message>Build the Rust render core staticlib (x86_64-pc-windows-msvc)</Message>
+      <Command>cd /d $(ProjectDir)..\core &amp;&amp; cargo build --release -p render-ffi --target x86_64-pc-windows-msvc</Command>
+    </PreBuildEvent>
     <Link>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\core\target\x86_64-pc-windows-msvc\release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>render_ffi.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ShowProgress>NotSet</ShowProgress>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -303,7 +321,13 @@
       <PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Culture>0x0409</Culture>
     </ResourceCompile>
+    <PreBuildEvent>
+      <Message>Build the Rust render core staticlib (aarch64-pc-windows-msvc)</Message>
+      <Command>cd /d $(ProjectDir)..\core &amp;&amp; cargo build --release -p render-ffi --target aarch64-pc-windows-msvc</Command>
+    </PreBuildEvent>
     <Link>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\core\target\aarch64-pc-windows-msvc\release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>render_ffi.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ShowProgress>NotSet</ShowProgress>
       <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>

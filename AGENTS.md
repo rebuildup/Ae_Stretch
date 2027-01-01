@@ -4,7 +4,7 @@
 
 - 本プロジェクトは After Effects エフェクトプラグイン `361do Stretch`（ソース `Stretch.cpp`、PiPL `StretchPiPL.r`、Win: `Win/`, Mac: `Mac/` + XcodeGen `project.yml`）。
 - 対象プラットフォーム: Windows (x64) + macOS (arm64/x86_64 universal)。対象 AE SDK: **25.6**（`rebuildup/my-ae-sdk-storage` release `sdk` のみ入手可能。26.5 は入手不可）。
-- 描画コアの Rust 移行は `core/`（workspace: render-core / render-ffi）として別 PR で追加予定。契約は `docs/adr/0003-verification-plan.md` と後続の `docs/spec/render-core-contract.md` 参照。
+- 描画コアは Rust `core/`（workspace: render-core / render-ffi / bench）+ 参照 harness `ref/`（Issue #4、`docs/spec/render-core-contract.md` が契約）。実SDKビルド手順は `docs/build-rust-core.md`（実SDK未compile検証の記録含む）。
 
 ## 正本とリリース状態
 
@@ -18,7 +18,7 @@
 ```
 mise install
 mise run skills-bootstrap   # bunx skills add ... (skills-lock.json 復元)
-mise run test:core           # Rust コア試験（core/ 追加後。雛形は .github/workflows/core.yml）
+mise run test:core           # Rust コア試験 + ref harness golden 再生成検証 + hostcheck（core/ は Issue #4 で追加済み）
 ```
 
 ## 作業開始の流れ

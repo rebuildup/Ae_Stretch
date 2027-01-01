@@ -35,8 +35,26 @@ targets:
         optional: false
       - path: "${AE_SDK_ROOT}/Examples/Util/MissingSuiteError.cpp"
         optional: false
+    # Rust render core: build the staticlib for both macOS archs and lipo
+    # them into one universal archive before compiling the plugin sources.
+    # (Issue #4; procedure and prerequisites: docs/build-rust-core.md)
+    preBuildScripts:
+      - name: Build Rust render core
+        shell: /bin/sh
+        script: |
+          set -e
+          cd "$SRCROOT/core"
+          cargo build --release -p render-ffi --target aarch64-apple-darwin
+          cargo build --release -p render-ffi --target x86_64-apple-darwin
+          mkdir -p target/universal/release
+          lipo -create \
+            target/aarch64-apple-darwin/release/librender_ffi.a \
+            target/x86_64-apple-darwin/release/librender_ffi.a \
+            -output target/universal/release/librender_ffi.a
     dependencies:
       - sdk: Cocoa.framework
+      - library: render_ffi
+        link: true
     settings:
       base:
         INFOPLIST_FILE: Mac/Stretch.plugin-Info.plist
@@ -45,6 +63,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/core/target/universal/release"
         # The Adobe SDK is third-party code. Passing its include directories via
         # -isystem instead of -I keeps the SDK's own warnings out of this build
         # log, so a warning here means our code, not the SDK's.
