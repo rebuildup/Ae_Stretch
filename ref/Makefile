@@ -1,0 +1,30 @@
+# Reference harness for the legacy Stretch render kernel (SUPERVISION.md §5.3).
+#
+#   make -C ref            build the golden generator and the bench library (-O2)
+#   make -C ref golden     (re)generate verify/golden/ raw dumps + manifest.json
+#   make -C ref clean      remove build artifacts
+#
+# GOLDEN_OUT overrides the output directory (default ../verify/golden), e.g.
+#   make -C ref golden GOLDEN_OUT=.tmp/golden-check
+# to regenerate into a scratch directory and diff against the committed files.
+
+CXX      ?= g++
+CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iae_stub -pthread
+GOLDEN_OUT ?= ../verify/golden
+
+all: ref_harness libstretch_ref.a
+
+ref_harness: harness.cpp legacy/Stretch.cpp legacy/Stretch.h legacy/Stretch_Strings.cpp $(wildcard ae_stub/*.h)
+	$(CXX) $(CXXFLAGS) harness.cpp -o $@
+
+libstretch_ref.a: reflib.cpp legacy/Stretch.cpp legacy/Stretch.h legacy/Stretch_Strings.cpp $(wildcard ae_stub/*.h)
+	$(CXX) $(CXXFLAGS) -c reflib.cpp -o reflib.o
+	ar rcs $@ reflib.o
+
+golden: ref_harness
+	./ref_harness "$(GOLDEN_OUT)"
+
+clean:
+	rm -f ref_harness libstretch_ref.a reflib.o
+
+.PHONY: all golden clean
