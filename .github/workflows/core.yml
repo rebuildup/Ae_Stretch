@@ -71,10 +71,14 @@ jobs:
 
       - name: "ref harness: hostcheck (host layer + rust staticlib vs golden)"
         if: steps.core.outputs.present == 'true'
-        run: |
-          cargo build --release -p render-ffi
-          make -C ref hostcheck
+        run: cargo build --release -p render-ffi
         working-directory: core
+
+      # Must run from the repo root: the Makefile resolves the Rust staticlib
+      # relative to ref/ (../core/target/release).
+      - name: "ref harness: run hostcheck"
+        if: steps.core.outputs.present == 'true'
+        run: make -C ref hostcheck
 
   # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
   # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
