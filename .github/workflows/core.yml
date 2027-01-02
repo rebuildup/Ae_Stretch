@@ -1,0 +1,124 @@
+# SDK-free Rust core verification CI.
+#
+# The `crates/` workspace (render-core / render-ffi / bench, SUPERVISION §5,
+# Issue #4) lives at the repository root, so all cargo steps run from the
+# checkout root. The reference harness (make + g++) regenerates the golden
+# fixtures and must reproduce them byte-identically.
+#
+# The existing build.yml (AE SDK 25.6, win+mac) is kept as-is: its SDK download
+# fails while the AE_SDK_DOWNLOAD_TOKEN secret is stale — see
+# docs/adr/ADR-0003-verification-plan.md for the failure classification.
+name: core
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        run: rustup default stable
+
+      # Required checks per SUPERVISION §4 (fmt / clippy / tests / release tests).
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      # Release run doubles as the reference-harness golden regeneration /
+      # consistency check (SUPERVISION §4, ADR-0003).
+      - name: cargo test (release)
+        run: cargo test --workspace --release
+
+      # Cross-target check (supervision ruling on the round-4 review): the
+      # SSE4.1 block path must stay behind target_arch = "x86_64", and no
+      # x86-only code may leak into the mac-arm64 product target. Compile-only
+      # (SDK-free); catches E0433-style cfg leaks across the workspace.
+      - name: cargo check (aarch64 cross-target)
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+          cargo check --workspace --target aarch64-unknown-linux-gnu
+
+      # Reference harness (Issue #4): the golden fixtures must regenerate
+      # byte-identically from the verbatim legacy kernel, and the NEW host
+      # layer linked against the real Rust staticlib must reproduce them.
+      - name: "ref harness: golden regeneration check"
+        run: |
+          make -C ref
+          make -C ref golden GOLDEN_OUT=../.tmp/golden-ci
+          diff -r .tmp/golden-ci verify/golden
+          echo "golden regeneration: byte-identical"
+
+      - name: "ref harness: hostcheck (host layer + rust staticlib vs golden)"
+        run: cargo build --release -p render-ffi
+
+      # Must run from the repo root: the Makefile resolves the Rust staticlib
+      # relative to ref/ (../target/release).
+      - name: "ref harness: run hostcheck"
+        run: make -C ref hostcheck
+
+      # aexlo comparison driver: compile verification on Linux only
+      # (cross-project ruling: aexlo pinned to =0.4.0, Cargo.lock committed,
+      # --locked). Actual render runs are Windows/macOS and stay NOT_RUN in
+      # verify.yml until the AE SDK secret is refreshed.
+      - name: "aexlo driver: cargo check (compile-only)"
+        run: cargo check --locked
+        working-directory: verify/aexlo
+
+  # Quiet-environment kernel bench (Rust core vs legacy FFI, criterion).
+  # Acceptance target (ADR-0005): median improvement >= 10% on the main load,
+  # or the result is recorded as "improvement not proven".
+  #
+  # Cross-project ruling: a workflow_dispatch can only be issued from a
+  # workflow registered on the default branch, so this job lives HERE (not in
+  # verify.yml) and is gated so push/PR runs skip it. Dispatch core.yml with
+  # ref=<branch 4/6> to measure on a quiet runner.
+  bench:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable)
+        run: rustup default stable
+      - name: Install g++ and GNU time
+        run: sudo apt-get update && sudo apt-get install -y g++ time
+      # Peak RSS is recorded via /usr/bin/time -v (ADR-0005 補足). Note the
+      # granularity: criterion runs both implementations inside one process,
+      # so peak_memory.log is process-level, not per-implementation.
+      - name: Run criterion benches (3 sequential runs, peak RSS recorded)
+        run: |
+          : > peak_memory.log
+          for i in 1 2 3; do
+            /usr/bin/time -v cargo bench -p stretch-bench --bench kernel 2>&1 | tee bench_run_$i.log
+            grep -E "Maximum resident set size|Elapsed \(wall clock\)" bench_run_$i.log \
+              | sed "s/^/run $i: /" >> peak_memory.log || echo "run $i: time -v output missing" >> peak_memory.log
+          done
+      - name: Upload bench logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-logs
+          path: |
+            bench_run_*.log
+            peak_memory.log
+
+  # The aexlo old-vs-new comparison (SDK secret dependent) stays in
+  # verify.yml and is NOT_RUN until the AE_SDK_DOWNLOAD_TOKEN is refreshed.

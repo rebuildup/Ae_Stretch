@@ -1,0 +1,118 @@
+# Manual verification entries (SUPERVISION.md 5.4 / 5.5, Issue #4 / #15).
+#
+# This workflow runs a REAL old-vs-new comparison through aexlo whenever it is
+# dispatched: it downloads the compiled plugin binaries from the
+# `verify-artifacts` prerelease, renders every deterministic case through both
+# binaries in separate processes, and byte-diffs the dumps.
+#
+# Failure semantics:
+#   - Missing release assets fail at the download step. They never silently
+#     pass: `gh release download` exits non-zero and the job fails.
+#   - The driver exits non-zero on load failure, suite gaps, timeout, or any
+#     byte mismatch; the compare step propagates that exit code.
+#   - Binaries, their sha256, and the SHAs they were built from are recorded
+#     in the release's manifest.txt (downloaded and archived with the report).
+#
+# Scope note: only the macOS arm64 leg exists today. A Windows leg is added
+# once old .aex artifacts are produced on the Windows build host.
+#
+# NOTE (cross-project ruling): GitHub only registers a workflow on the
+# default branch, so a workflow_dispatch on THIS file cannot run before the
+# PR merges. The quiet-environment bench therefore lives in core.yml (job
+# `bench`, gated on workflow_dispatch) — dispatch core.yml with ref=<branch>
+# to run it.
+name: verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_tag:
+        description: "Release tag holding the old/new plugin binaries"
+        required: false
+        default: "verify-artifacts"
+      old_sha:
+        description: "SHA the 'old' binary was built from (evidence only)"
+        required: false
+        default: ""
+      new_sha:
+        description: "SHA the 'new' binary was built from (evidence only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  # Old-vs-new plugin comparison through aexlo (hostless render).
+  # Binaries come from the `verify-artifacts` prerelease; no SDK is needed.
+  aexlo-compare:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download plugin binaries and manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p verify-artifacts
+          gh release download "${{ inputs.artifact_tag }}" -R "${{ github.repository }}" \
+            --pattern 'old-plugin-macos.zip' \
+            --pattern 'new-plugin-macos.zip' \
+            --pattern 'manifest.txt' \
+            --dir verify-artifacts --clobber
+
+      - name: Unpack plugin bundles
+        run: |
+          mkdir -p .tmp/aexlo-old .tmp/aexlo-new
+          unzip -q verify-artifacts/old-plugin-macos.zip -d .tmp/aexlo-old
+          unzip -q verify-artifacts/new-plugin-macos.zip -d .tmp/aexlo-new
+          test -d .tmp/aexlo-old/Stretch.plugin
+          test -d .tmp/aexlo-new/Stretch.plugin
+
+      - name: Build the comparison driver
+        run: cargo build --release --locked
+        working-directory: verify/aexlo
+
+      - name: Render (old)
+        env:
+          OLD_PLUGIN: ${{ github.workspace }}/.tmp/aexlo-old/Stretch.plugin
+        run: cargo run --release --locked -- render "$OLD_PLUGIN" "${{ github.workspace }}/.tmp/aexlo-compare/old" --timeout-secs 300
+        working-directory: verify/aexlo
+
+      - name: Render (new)
+        env:
+          NEW_PLUGIN: ${{ github.workspace }}/.tmp/aexlo-new/Stretch.plugin
+        run: cargo run --release --locked -- render "$NEW_PLUGIN" "${{ github.workspace }}/.tmp/aexlo-compare/new" --timeout-secs 300
+        working-directory: verify/aexlo
+
+      - name: Compare
+        run: cargo run --release --locked -- compare "${{ github.workspace }}/.tmp/aexlo-compare/old" "${{ github.workspace }}/.tmp/aexlo-compare/new"
+        working-directory: verify/aexlo
+
+      - name: Record evidence
+        if: always()
+        run: |
+          mkdir -p .tmp/aexlo-compare
+          cat > .tmp/aexlo-compare/evidence.json <<EOF
+          {
+            "artifact_tag": "${{ inputs.artifact_tag }}",
+            "old_sha_input": "${{ inputs.old_sha }}",
+            "new_sha_input": "${{ inputs.new_sha }}",
+            "repository": "${{ github.repository }}",
+            "run_id": "${{ github.run_id }}",
+            "run_attempt": "${{ github.run_attempt }}"
+          }
+          EOF
+          cp verify-artifacts/manifest.txt .tmp/aexlo-compare/manifest.txt
+
+      - name: Upload comparison report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aexlo-compare-report
+          path: .tmp/aexlo-compare
+          if-no-files-found: warn

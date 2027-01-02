@@ -1,0 +1,13 @@
+[package]
+name = "render-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure render kernel for the 361do Stretch effect (AE-independent)."
+license = "MIT"
+publish = false
+
+[dependencies]
+# Intentionally none: the core is a pure algorithm library with no I/O.
+
+[dev-dependencies]
+serde_json = "1.0"

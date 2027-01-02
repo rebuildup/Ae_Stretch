@@ -376,3 +376,52 @@ FodyWeavers.xsd
 
 # Demo videos
 asset/*.mp4
+
+# skills:start
+/.agents/skills/agent-recovery
+/.agents/skills/code-naming
+/.agents/skills/correctness-assurance
+/.agents/skills/debug-execution
+/.agents/skills/engineering-decisions
+/.agents/skills/github-delivery
+/.agents/skills/onboarding
+/.agents/skills/quality-gate
+/.agents/skills/skill-selection
+/.agents/skills/system-quality
+/.agents/skills/writing-discipline
+/.claude/skills/agent-recovery
+/.claude/skills/code-naming
+/.claude/skills/correctness-assurance
+/.claude/skills/debug-execution
+/.claude/skills/engineering-decisions
+/.claude/skills/github-delivery
+/.claude/skills/onboarding
+/.claude/skills/quality-gate
+/.claude/skills/skill-selection
+/.claude/skills/system-quality
+/.claude/skills/writing-discipline
+# skills:end
+# XcodeGen macOS migration (project.yml is source of truth)
+/Stretch.xcodeproj/
+/build/
+/.env.local
+
+# Rust workspace build outputs (Issue #4; crates/ at repo root)
+/target/
+# ref harness build artifacts (ref/Makefile)
+ref/ref_harness
+ref/reflib.o
+ref/libstretch_ref.a
+ref/hostcheck
+# aexlo comparison driver build output (Issue #4)
+verify/aexlo/target/
+verify/aexlo/old/
+verify/aexlo/new/
+
+# transient material and local secrets stay out of Git
+/.tmp/
+/.reference/
+/skills/
+.env
+.env.*
+!.env.example
