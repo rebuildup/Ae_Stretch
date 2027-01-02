@@ -3,11 +3,12 @@
 
 [tools]
 bun = "1.4.5"
+rust = "stable"  # render core staticlib built by the Xcode pre-build phase
 xcodegen = "2.46.0"  # macOS build (folded from PR #3)
 
 [tasks.info]
 description = "Print the plug-in identity declared in the PiPL (name, match name, entry point)"
-run = "bash scripts/ae-macos.sh info"
+run = "bash Mac/ae-macos.sh info"
 
 # Restore skill files from skills-lock.json (committed lock pins aude-skills v0.21.0).
 [tasks.skills-bootstrap]
@@ -18,19 +19,14 @@ run = "bunx skills install --frozen-lockfile"
 run = "bunx skills update -p -y"
 
 # Rust render-core verification (Issue #4). Mirrors .github/workflows/core.yml:
-# fmt / clippy / tests / release tests in core/, plus the reference-harness
-# golden regeneration check and the hostcheck end-to-end pass.
+# fmt / clippy / tests / release tests in the crates/ workspace (root
+# Cargo.toml), plus the reference-harness golden regeneration check and the
+# hostcheck end-to-end pass.
 [tasks."test:core"]
 run = """
-if [ ! -f core/Cargo.toml ]; then
-  echo "core/ workspace not yet present; run after the render-core PR (Issue #4)."
-  exit 0
-fi
-cd core
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace && cargo test --workspace --release
 cargo build --release -p render-ffi
-cd ..
 make -C ref
 make -C ref golden GOLDEN_OUT=../.tmp/golden-check
 diff -r .tmp/golden-check verify/golden
@@ -45,38 +41,38 @@ AE_PLUGIN_KIND = "effect"
 
 [tasks.sdk-path]
 description = "Print the resolved Adobe After Effects SDK path"
-run = "bash scripts/ae-macos.sh sdk-path"
+run = "bash Mac/ae-macos.sh sdk-path"
 
 [tasks.generate]
-run = "bash scripts/ae-macos.sh generate"
+run = "bash Mac/ae-macos.sh generate"
 
 [tasks.build]
-run = "bash scripts/ae-macos.sh build Debug"
+run = "bash Mac/ae-macos.sh build Debug"
 
 [tasks.build-release]
-run = "bash scripts/ae-macos.sh build Release"
+run = "bash Mac/ae-macos.sh build Release"
 
 [tasks.verify]
-run = "bash scripts/ae-macos.sh verify Debug"
+run = "bash Mac/ae-macos.sh verify Debug"
 
 [tasks.verify-release]
-run = "bash scripts/ae-macos.sh verify Release"
+run = "bash Mac/ae-macos.sh verify Release"
 
 [tasks.install]
-run = "bash scripts/ae-macos.sh install Debug"
+run = "bash Mac/ae-macos.sh install Debug"
 
 [tasks.install-release]
-run = "bash scripts/ae-macos.sh install Release"
+run = "bash Mac/ae-macos.sh install Release"
 
 [tasks.uninstall]
-run = "bash scripts/ae-macos.sh uninstall"
+run = "bash Mac/ae-macos.sh uninstall"
 
 [tasks.ae-reveal]
-run = "bash scripts/ae-macos.sh reveal"
+run = "bash Mac/ae-macos.sh reveal"
 
 [tasks.clean]
-run = "bash scripts/ae-macos.sh clean"
+run = "bash Mac/ae-macos.sh clean"
 
 [tasks.check]
 description = "Build and verify locally without installing in After Effects"
-run = ["bash scripts/ae-macos.sh build Debug", "bash scripts/ae-macos.sh verify Debug"]
+run = ["bash Mac/ae-macos.sh build Debug", "bash Mac/ae-macos.sh verify Debug"]

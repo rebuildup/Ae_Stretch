@@ -24,6 +24,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   # Old-vs-new plugin comparison through aexlo (hostless render).
   # Requires plugin binaries; run only after the SDK secret is refreshed.
@@ -47,10 +50,14 @@ jobs:
         run: cargo build --release --locked
         working-directory: verify/aexlo
       - name: Render (old)
-        run: cargo run --release --locked -- compare render "${{ github.event.inputs.old-plugin }}" old --timeout-secs 300
+        env:
+          OLD_PLUGIN: ${{ github.event.inputs.old-plugin }}
+        run: cargo run --release --locked -- compare render "$OLD_PLUGIN" old --timeout-secs 300
         working-directory: verify/aexlo
       - name: Render (new)
-        run: cargo run --release --locked -- compare render "${{ github.event.inputs.new-plugin }}" new --timeout-secs 300
+        env:
+          NEW_PLUGIN: ${{ github.event.inputs.new-plugin }}
+        run: cargo run --release --locked -- compare render "$NEW_PLUGIN" new --timeout-secs 300
         working-directory: verify/aexlo
       - name: Compare
         run: cargo run --release --locked -- compare compare old new

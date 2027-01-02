@@ -244,13 +244,13 @@ static PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data, PF_ParamDef*
 
 // -----------------------------------------------------------------------------
 // Render: SDK-owning host layer. The render kernel itself lives in the Rust
-// core (core/render-ffi, symbol stretch_render_frame). This layer keeps the
+// core (crates/render-ffi, symbol stretch_render_frame). This layer keeps the
 // SDK responsibilities of the legacy RenderGeneric: parameter checkout,
 // unit conversion (fixed >> 16, downsample division), buffer geometry,
 // depth dispatch (unchanged world_flags semantics) and error mapping.
 // -----------------------------------------------------------------------------
 
-// Compile-time ABI parity with the Rust side (core/render-ffi/src/lib.rs is
+// Compile-time ABI parity with the Rust side (crates/render-ffi/src/lib.rs is
 // the source of truth for these layouts).
 static_assert(sizeof(AcGeometry) == 16, "AcGeometry must match the Rust AcGeometry");
 static_assert(sizeof(AcBuffer) == 32, "AcBuffer must match the Rust AcBuffer");

@@ -46,7 +46,7 @@ Visual Studio 2022以降を使用してビルドします。
 
 Xcodeを使用してビルドします。
 
-1. `Mac/Stretch.xcodeproj`を開く
+1. `mise run generate` で `plugins/Stretch/project.yml` から `Stretch.xcodeproj` を生成し、それを開く
 2. スキームを選択（Debug または Release）
 3. ビルドを実行
 

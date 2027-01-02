@@ -9,7 +9,7 @@
 | path | 役割 |
 | --- | --- |
 | `legacy/Stretch.cpp`, `legacy/Stretch.h`, `legacy/Stretch_Strings.cpp` | 基盤SHA `41813e7653c509fe22a1fc435b57f56f6c10df0d`（branch `1` HEAD, Issue #4 着手時点）からの verbatim snapshot。改変禁止。 |
-| `ae_stub/*.h` | AE SDK ヘッダの最小 stub（下記リスト） |
+| `external/adobe-sdk-stubs/*.h` | AE SDK ヘッダの最小 stub（下記リスト） |
 | `harness.cpp` | golden 生成機。AE ホストをエミュレートし `verify/golden/` に raw dump + `manifest.json` を出力 |
 | `reflib.cpp` | 旧カーネルの C ABI wrapper（bench 用: `stretch_ref_render`） |
 | `Makefile` | `make -C ref`（-O2 build）/ `make -C ref golden` |
@@ -64,7 +64,7 @@ stub 型の根拠: `after-effects-sys` 0.4.0（実 SDK ヘッダから bindgen �
 
 - `PF_Pixel` / `PF_Pixel16` / `PF_PixelFloat` のフィールド順は **alpha, red, green, blue
   （メモリ順 = ARGB）**。SUPERVISION.md §5.2 の「BGRA」表記と異なるが、実 SDK 構造体が
-  正であるため ARGB を採用し、`docs/spec/render-core-contract.md` に記録した。
+  正であるため ARGB を採用し、`docs/render-core-contract.md` に記録した。
 - `PF_WorldFlag_DEEP = 1`（16bpc world のみ。32bpc は `PF_GetPixelFormat` で判別する
   仕様であり、aexlo の `pixel/layer.rs` も同一コメントを持つ）。
 - エラー値（`PF_Err_INTERNAL_STRUCT_DAMAGED=512` 等）、out flags 値は bindings と同一。
@@ -85,7 +85,7 @@ make -C ref hostcheck    # 要: cd core && cargo build --release -p render-ffi
 ```
 
 新ホスト層 `../Stretch.cpp`（stub SDK 対象に compile）と**実 Rust staticlib**
-`core/target/release/librender_ffi.a` をリンクし、`EffectMain` の
+`target/release/librender_ffi.a` をリンクし、`EffectMain` の
 FRAME_SETUP→RENDER 全経路で golden（8/16bpp・32組）と byte 精度で比較する。
 旧実装と新ホスト+Rustコアが完全一致することを、SDK 無し環境で検証する入口。
 32bpp は旧 dispatch が float 経路を選択しないため hostcheck の対象外

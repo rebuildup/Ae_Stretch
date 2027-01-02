@@ -1,6 +1,6 @@
 # Installation Guide
 
-This guide will help you install the stretch_v2 plugin for Adobe After Effects on Windows and macOS.
+This guide will help you install the Stretch plugin for Adobe After Effects on Windows and macOS.
 
 ## Prerequisites
 
@@ -46,15 +46,15 @@ C:\Program Files\Adobe\Adobe After Effects <Version>\Support Files\Plug-ins\
    - Select the desired platform (x64 or ARM64)
    - Select Release configuration
    - Build the solution
-   - Find the compiled `stretch_v2.aex` file in the output directory
+   - Find the compiled `Stretch.aex` file in the output directory
 
 2. **Create Plugin Directory**
    - Navigate to your chosen installation location
-   - Create a new folder named `stretch_v2` if it doesn't exist
+   - Create a new folder named `Stretch` if it doesn't exist
 
 3. **Install Plugin File**
-   - Copy `stretch_v2.aex` to the plugin directory
-   - For example: `C:\Users\<YourUsername>\AppData\Roaming\Adobe\After Effects\2024\Plug-ins\stretch_v2\`
+   - Copy `Stretch.aex` to the plugin directory
+   - For example: `C:\Users\<YourUsername>\AppData\Roaming\Adobe\After Effects\2024\Plug-ins\Stretch\`
 
 4. **Restart After Effects**
    - If After Effects is running, close and restart it
@@ -63,19 +63,22 @@ C:\Program Files\Adobe\Adobe After Effects <Version>\Support Files\Plug-ins\
 ### macOS
 
 1. **Build the Plugin** (if not already built)
-   - Open `Mac/Stretch.xcodeproj` in Xcode
+   - Run `mise run generate` to create the root-level `Stretch.xcodeproj`
+     from `plugins/Stretch/project.yml` (XcodeGen; the project file itself is
+     a generated artifact, not source of truth)
+   - Open `Stretch.xcodeproj` in Xcode
    - Select the desired scheme (My Mac - Intel or My Mac - Apple Silicon)
    - Select Release configuration
    - Build the project
-   - Find the compiled `stretch_v2.plugin` bundle in the Products folder
+   - Find the compiled `Stretch.plugin` bundle in the Products folder
 
 2. **Create Plugin Directory**
    - Navigate to your chosen installation location in Finder
-   - Create a new folder named `stretch_v2` if it doesn't exist
+   - Create a new folder named `Stretch` if it doesn't exist
 
 3. **Install Plugin Bundle**
-   - Copy `stretch_v2.plugin` to the plugin directory
-   - For example: `~/Library/Application Support/Adobe/After Effects/2024/Plug-ins/stretch_v2/`
+   - Copy `Stretch.plugin` to the plugin directory
+   - For example: `~/Library/Application Support/Adobe/After Effects/2024/Plug-ins/Stretch/`
 
 4. **Restart After Effects**
    - If After Effects is running, close and restart it
@@ -86,7 +89,7 @@ C:\Program Files\Adobe\Adobe After Effects <Version>\Support Files\Plug-ins\
 1. Open Adobe After Effects
 2. Create a new composition or open an existing project
 3. Go to **Effect > 361do_plugins** or search in the Effects & Presets panel
-4. Look for "stretch_v2" in the list
+4. Look for "Stretch" in the list
 
 ## Troubleshooting
 
@@ -110,12 +113,12 @@ C:\Program Files\Adobe\Adobe After Effects <Version>\Support Files\Plug-ins\
 
 ### Windows
 1. Navigate to the installation directory
-2. Delete the `stretch_v2` folder or `stretch_v2.aex` file
+2. Delete the `Stretch` folder or `Stretch.aex` file
 3. Restart After Effects
 
 ### macOS
 1. Navigate to the installation directory
-2. Delete the `stretch_v2.plugin` bundle
+2. Delete the `Stretch.plugin` bundle
 3. Restart After Effects
 
 ## Support

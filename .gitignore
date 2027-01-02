@@ -406,8 +406,8 @@ asset/*.mp4
 /build/
 /.env.local
 
-# Rust render-core build outputs (Issue #4)
-core/target/
+# Rust workspace build outputs (Issue #4; crates/ at repo root)
+/target/
 # ref harness build artifacts (ref/Makefile)
 ref/ref_harness
 ref/reflib.o
@@ -417,3 +417,11 @@ ref/hostcheck
 verify/aexlo/target/
 verify/aexlo/old/
 verify/aexlo/new/
+
+# transient material and local secrets stay out of Git
+/.tmp/
+/.reference/
+/skills/
+.env
+.env.*
+!.env.example

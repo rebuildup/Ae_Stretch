@@ -55,7 +55,7 @@ impl Depth {
 
 fn cases() -> Vec<Case> {
     let all = [
-        ("shift0_copy", 32, 24, 0.0, 0.0, 1, (11, 8)),
+        ("shift0_identity", 32, 24, 0.0, 0.0, 1, (11, 8)),
         ("tiny_shift", 32, 24, 0.005, 30.0, 1, (16, 12)),
         ("horiz_both", 40, 28, 25.0, 90.0, 1, (13, 9)),
         ("horiz_forward", 40, 28, 25.0, 90.0, 2, (13, 9)),
@@ -102,7 +102,7 @@ fn classify_error(err: &aexlo::AexloError) -> &'static str {
 
 fn pattern_u8(x: u32, y: u32, _w: u32, _h: u32) -> (u8, u8, u8, u8) {
     let v = ((x * 7 + y * 13) % 251) as u8;
-    let a = if x % 5 == 0 { 0u8 } else { 160 };
+    let a = if x.is_multiple_of(5) { 0u8 } else { 160 };
     (a, v, 255 - v, v / 2)
 }
 
@@ -138,7 +138,7 @@ fn render_mode(plugin: &Path, out_dir: &Path, timeout_secs: u64) -> i32 {
             }
             Err(e) => {
                 let class = classify_error(&e);
-                eprintln!("{} {} {}: {class}: {e}", case.name, case.depth.name(), "");
+                eprintln!("{} {}: {class}: {e}", case.name, case.depth.name());
                 failures.push((
                     format!("{}_{}", case.name, case.depth.name()),
                     class.to_string(),
@@ -199,7 +199,7 @@ fn serde_json_summary(
 }
 
 fn set_params(fx: &mut aexlo::PluginInstance, case: &Case) -> aexlo::Result<()> {
-    // Params (contract, core/render-core/tests/fixtures/contract.json):
+    // Params (contract, crates/render-core/tests/fixtures/contract.json):
     // 0 input layer, 1 Shift Amount (float), 2 Anchor Point, 3 Angle, 4 Direction.
     fx.set_param(1, ParamValue::Float(case.shift))?;
     fx.set_param(

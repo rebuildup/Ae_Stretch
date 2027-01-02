@@ -110,8 +110,8 @@ extern "C"
 
 // Constants for anti-aliasing and sampling
 // (Kernel constants: the render kernel now lives in the Rust core,
-// core/render-ffi. These remain as the documented pre-change contract
-// values; see docs/spec/render-core-contract.md.)
+// crates/render-ffi. These remain as the documented pre-change contract
+// values; see docs/render-core-contract.md.)
 constexpr float ALPHA_THRESHOLD = 0.001f;
 constexpr float FEATHER_AMOUNT = 0.5f;
 constexpr float EPSILON = 0.001f;
@@ -119,7 +119,7 @@ constexpr float WEIGHT_THRESHOLD = 0.999f;
 
 // -----------------------------------------------------------------------------
 // Render core C ABI (host-side mirror).
-// Source of truth: core/render-ffi/src/lib.rs (crate render-ffi, staticlib
+// Source of truth: crates/render-ffi/src/lib.rs (crate render-ffi, staticlib
 // render_ffi.lib / librender_ffi.a). The host keeps SDK ownership (checkout,
 // unit conversion, world geometry); stretch_render_frame validates buffers,
 // contains panics and renders all three depths.

@@ -2,14 +2,14 @@
 
 ## 目的と境界
 
-- 本プロジェクトは After Effects エフェクトプラグイン `361do Stretch`（ソース `Stretch.cpp`、PiPL `StretchPiPL.r`、Win: `Win/`, Mac: `Mac/` + XcodeGen `project.yml`）。
+- 本プロジェクトは After Effects エフェクトプラグイン `361do Stretch`（ソース `Stretch.cpp`、PiPL `StretchPiPL.r`、Win: `Win/`, Mac: `Mac/` + XcodeGen `plugins/Stretch/project.yml`）。
 - 対象プラットフォーム: Windows (x64) + macOS (arm64/x86_64 universal)。対象 AE SDK: **25.6**（`rebuildup/my-ae-sdk-storage` release `sdk` のみ入手可能。26.5 は入手不可）。
-- 描画コアは Rust `core/`（workspace: render-core / render-ffi / bench）+ 参照 harness `ref/`（Issue #4、`docs/spec/render-core-contract.md` が契約）。実SDKビルド手順は `docs/build-rust-core.md`（実SDK未compile検証の記録含む）。
+- 描画コアは Rust `crates/`（workspace: render-core / render-ffi / bench）+ 参照 harness `ref/`（Issue #4、`docs/render-core-contract.md` が契約）。実SDKビルド手順は `docs/build-rust-core.md`（実SDK未compile検証の記録含む）。
 
 ## 正本とリリース状態
 
 - 正本は GitHub（Issues / PRs / 実CI）。released state = 既定ブランチ `main`。
-- active release branch: `release-1-3-0`（本ブランチ上で CHANGELOG/PiPL/`Stretch.h` を 1.3.0 に bump済み。branch命名の根拠: `docs/adr/0001-aude-skills-adoption.md` §release branch）。
+- active release branch: `release-1-3-0`（本ブランチ上で docs/CHANGELOG.md/PiPL/`Stretch.h` を 1.3.0 に bump済み。branch命名の根拠: `docs/adr/ADR-0001-aude-skills-adoption.md` §release branch）。
 - ticket branch は Issue 番号のみ（`1`, `4`, `6`）。ticket PR の向き先は `release-1-3-0`。
 - 既定ブランチへの昇格・タグ・公開は user 承認待ち（禁止）。
 
@@ -18,7 +18,7 @@
 ```
 mise install
 mise run skills-bootstrap   # bunx skills add ... (skills-lock.json 復元)
-mise run test:core           # Rust コア試験 + ref harness golden 再生成検証 + hostcheck（core/ は Issue #4 で追加済み）
+mise run test:core           # Rust コア試験 + ref harness golden 再生成検証 + hostcheck（crates/ は Issue #4 で追加済み）
 ```
 
 ## 作業開始の流れ
