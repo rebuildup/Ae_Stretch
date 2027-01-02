@@ -35,13 +35,13 @@ node --experimental-strip-types verify/ae-a8n/verify-stretch.ts /path/to/copy.ae
 | PNG | 高深度の判定には使わない（判定は生値/dump 主義） |
 
 失敗した場合は失敗分類（値読戻し不能 / 描画エラー / 出力サイズ不一致 / 画像差分）を
-記録し、`docs/adr/0003-verification-plan.md` の分類に従って報告する。
+記録し、`docs/adr/ADR-0003-verification-plan.md` の分類に従って報告する。
 
 ## 判定上の注意
 
 - 32bpp プロジェクトでの描画は、旧実装の深度 dispatch の既知欠陥
-  （`docs/spec/render-core-contract.md` §3「深度対応とチャネル表現」の
-  world_flags に関する記載、および `docs/adr/0004` 所収の既知欠陥 #1）により
+  （`docs/render-core-contract.md` §3「深度対応とチャネル表現」の
+  world_flags に関する記載、および `docs/adr/ADR-0004` 所収の既知欠陥 #1）により
   旧版・候補版とも 8bpp経路で描画される。**候補版は旧版と同一挙動であること**が
   受入条件（挙動変更・修正は別Issue）。
 - ae-a8n の保証境界は同パッケージの verification 文書を参照すること

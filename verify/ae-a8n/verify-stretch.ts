@@ -60,7 +60,7 @@ async function main() {
     const layer = await (await comp.layer("Solid 1"));
     const fx = await layer.effects.apply(MATCH_NAME);
 
-    // --- 1. パラメータの存在・型（契約: docs/spec/render-core-contract.md） ---
+    // --- 1. パラメータの存在・型（契約: docs/render-core-contract.md） ---
     for (const [name, spec] of Object.entries(EXPECTED.params)) {
       const p = await fx.parameter(`${MATCH_NAME}-000${name === "Shift Amount" ? 2 : 0}`);
       record(`param:${name}`, p !== undefined, `lookup`);

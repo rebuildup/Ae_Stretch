@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "ae_stub/AE_Effect.h"
+#include "../external/adobe-sdk-stubs/AE_Effect.h"
 
 // --- stub state (consumed by the entry.h / AE_EffectCB.h stubs) -----------
 A_Fixed stretch_ref_anchor_x_fixed = 0;

@@ -34,7 +34,7 @@ win + mac matrix）が同一手順を実行する。
 | 条件 | 期待 |
 | --- | --- |
 | 8/16bpp 全ケース（14ケース） | 旧版と候補版の dump が **完全一致**（unit-f32 RGBA 表現で byte 精度） |
-| 32bpp 全ケース | 完全一致。ただし旧実装の32bpp経路は world_flags dispatch の既知欠陥（`docs/spec/render-core-contract.md`）で、**AE ホストと aexlo で world_flags の与え方が同じ場合のみ**比較が成立する。不一致が生じた場合は欠陥の帰結として分類し、本Issueの範囲では修正しない |
+| 32bpp 全ケース | 完全一致。ただし旧実装の32bpp経路は world_flags dispatch の既知欠陥（`docs/render-core-contract.md`）で、**AE ホストと aexlo で world_flags の与え方が同じ場合のみ**比較が成立する。不一致が生じた場合は欠陥の帰結として分類し、本Issueの範囲では修正しない |
 | 振る舞い（パラメータ読戻し） | set_param した値が checkout で読み戻せること（両版で同一） |
 
 ケースは golden と同種（シフト0/上限、水平/垂直/斜め、画面外アンカー、全方向、

@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#include "ae_stub/AE_Effect.h"
+#include "../external/adobe-sdk-stubs/AE_Effect.h"
 
 A_Fixed stretch_ref_anchor_x_fixed = 0;
 A_Fixed stretch_ref_anchor_y_fixed = 0;
@@ -46,8 +46,8 @@ struct CaseDef {
 };
 
 const CaseDef kCases[] = {
-    { "shift0_copy",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3, 1, 1 },
-    { "tiny_shift_copy",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8, 1, 1 },
+    { "shift0_identity",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3, 1, 1 },
+    { "tiny_shift_identity",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8, 1, 1 },
     { "micro_shift_both",       24, 16, 0.02f,  90.0f, 1, 12,  8,   0,  3,  1,  1, 1, 1 },
     { "horiz_both",             40, 28, 25.0f,  90.0f, 1, 13,  9,   0,  4,  0,  4, 1, 1 },
     { "horiz_forward",          40, 28, 25.0f,  90.0f, 2, 13,  9,   0,  5,  2,  6, 1, 1 },

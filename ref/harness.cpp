@@ -2,7 +2,7 @@
 // ref/harness.cpp — golden generator for the legacy Stretch render kernel.
 //
 // Compiles the legacy plugin sources VERBATIM (ref/legacy/) against minimal
-// AE SDK stubs (ref/ae_stub/), emulates the AE host around the legacy
+// AE SDK stubs (external/adobe-sdk-stubs/), emulates the AE host around the legacy
 // FrameSetup/Render pipeline, and dumps fixed inputs plus expected outputs
 // as raw byte buffers with a manifest.json (see SUPERVISION.md §5.3).
 //
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "ae_stub/AE_Effect.h"
+#include "../external/adobe-sdk-stubs/AE_Effect.h"
 
 // --- stub state (consumed by the entry.h / AE_EffectCB.h stubs) -----------
 A_Fixed stretch_ref_anchor_x_fixed = 0;
@@ -248,8 +248,8 @@ struct CaseDef {
 };
 
 const CaseDef kCases[] = {
-    { "shift0_copy",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3, 1, 1 },
-    { "tiny_shift_copy",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8, 1, 1 },
+    { "shift0_identity",            32, 24, 0.0f,   0.0f,  1, 11,  8,   0,  1,  5,  3, 1, 1 },
+    { "tiny_shift_identity",        32, 24, 0.005f, 30.0f, 1, 16, 12,   0,  2,  0,  8, 1, 1 },
     { "micro_shift_both",       24, 16, 0.02f,  90.0f, 1, 12,  8,   0,  3,  1,  1, 1, 1 },
     { "horiz_both",             40, 28, 25.0f,  90.0f, 1, 13,  9,   0,  4,  0,  4, 1, 1 },
     { "horiz_forward",          40, 28, 25.0f,  90.0f, 2, 13,  9,   0,  5,  2,  6, 1, 1 },
